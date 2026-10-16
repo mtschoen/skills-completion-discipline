@@ -9,9 +9,13 @@ Each entry in `findings.json` reuses the base finding fields defined in `../../p
 - `section`: `"disk" | "repos" | "processes" | "env" | "harness" | "os"`
 - `os`: `"windows" | "linux" | "macos"`
 - `classification`: `"safe-mechanical" | "needs-judgment" | "needs-elevation"`
-- `reclaim_bytes`: integer byte count (0 when not a disk reclaim item)
+- `reclaim_bytes`: measured candidate-byte upper bound (0 when not a disk reclaim item); prune commands may reclaim less
 - `precondition`: machine-checkable guard verified by `cleanup.ps1` / `cleanup.sh` before acting (for example `"none"`, `"process_stopped:sublime_text"`, `"process_stopped:dotnet,MSBuild,VBCSCompiler"`, `"no_uv_lock"`, `"worktree_clean"`)
-- `action`: exact single-purpose command or path list that the cleanup script will execute
+- `action`: human-readable action description; cleanup dispatches a supported `kind` against the exact approved `path`, never evaluates this text as code
+
+Mechanical worktree findings also carry `audited_head`, `audited_branch` (full symbolic ref, or empty for detached HEAD), `merge_ref`, and `merge_head`. Cleanup requires unchanged evidence, verified ancestry, no worktree lock, and a clean status including untracked files and submodules. Keep these fields when approving findings.
+
+Unix `raw/<section>.json` retains command records with `command`, `status`, `stdout`, and `stderr`, plus section measurements. Unavailable, failed, or unrecognized probes appear under `Blocked or skipped`; SMART device discovery alone is not a health measurement.
 
 ## Scan boundary rules
 
@@ -29,8 +33,8 @@ Any path that cannot be read due to permissions or elevation is recorded under `
 | Target | Why | Windows command (read-only) | Linux command (read-only) | macOS command (read-only) | Elevation |
 | --- | --- | --- | --- | --- | --- |
 | Temp directories and top-level children | Leaked test dirs (`pytest-of-*`), diagnostic DBs, harness scratch | Enumerate `$env:LOCALAPPDATA\Temp` children; measure size, count, newest mtime | `du -sh /tmp/* /var/tmp/* 2>/dev/null` | `du -sh "${TMPDIR:-/tmp}"/* 2>/dev/null` | No (`C:\Windows\Temp` needs admin) |
-| Node caches (`npm`, `pnpm`, `Yarn`) | Multi-GB tarball and content-addressed stores accumulate over months | Measure `$env:LOCALAPPDATA\npm-cache`, `pnpm`, `pnpm-cache`, `Yarn` | `du -sh ~/.npm ~/.local/share/pnpm/store ~/.cache/yarn 2>/dev/null` | `du -sh ~/.npm ~/Library/pnpm ~/Library/Caches/Yarn 2>/dev/null` | No |
-| Python caches (`uv`, `pip`) | HTTP wheel caches grow; `uv` cache may share hard links with live venvs | Measure `$env:LOCALAPPDATA\uv`, `$env:LOCALAPPDATA\pip`, `$HOME\.cache` | `du -sh ~/.cache/uv ~/.cache/pip 2>/dev/null` | `du -sh ~/Library/Caches/uv ~/Library/Caches/pip 2>/dev/null` | No |
+| Node caches (`npm`, `pnpm`, `Yarn`) | Multi-GB tarball and content-addressed stores accumulate over months | Query `npm config get cache` and `pnpm store path`; measure those targets and `$env:LOCALAPPDATA\Yarn\Cache` | Query `npm config get cache` and `pnpm store path`, then measure those exact targets | Same effective-path queries as Linux | No |
+| Python caches (`uv`, `pip`) | HTTP wheel caches grow; `uv` cache may share hard links with live venvs | Query `uv cache dir` and `pip cache dir`, then measure those targets | Same effective-path queries as Windows | Same effective-path queries as Windows | No |
 | .NET / NuGet / SDKs | Global package cache and superseded SDK/runtime patch versions | Measure `$HOME\.nuget\packages`, `$env:LOCALAPPDATA\NuGet`, `$HOME\.dotnet`; `dotnet --list-sdks`; `dotnet --list-runtimes` | `du -sh ~/.nuget/packages ~/.dotnet 2>/dev/null`; `dotnet --list-sdks` | `du -sh ~/.nuget/packages ~/.dotnet 2>/dev/null`; `dotnet --list-sdks` | No |
 | Rust and Go caches | Registry tarballs and module download caches | Measure `$HOME\.cargo`, `$HOME\.rustup`, `$HOME\go\pkg\mod`, `$env:LOCALAPPDATA\go-build` | `du -sh ~/.cargo ~/.rustup ~/go/pkg ~/.cache/go-build 2>/dev/null` | `du -sh ~/.cargo ~/.rustup ~/go/pkg ~/Library/Caches/go-build 2>/dev/null` | No |
 | IDE, editor, and engine caches | Sublime Text `Index` (when `.venv` is unexcluded), JetBrains, Visual Studio, Unity editors/caches, Xcode | Measure `$env:LOCALAPPDATA\Sublime Text\Index`, `JetBrains`, `Microsoft\VisualStudio`, `Unity`, `$env:ProgramFiles\Unity\Hub\Editor\*` | `du -sh ~/.cache/JetBrains/* ~/.config/Sublime\ Text/Index 2>/dev/null` | `du -sh ~/Library/Caches/JetBrains/* ~/Library/Developer/Xcode/DerivedData ~/Library/Developer/CoreSimulator 2>/dev/null` | No |
@@ -50,8 +54,8 @@ Any path that cannot be read due to permissions or elevation is recorded under `
 | --- | --- | --- | --- |
 | Repository enumeration | Discover all local checkouts without unbounded scans | `project-tracker list --json` if available, plus `-RepoRoots` (`$HOME` one level deep, common dev roots, and `$HOME/*-worktrees/*`) | No |
 | Per-repo status and branch health | Catch dirty trees, `[gone]` branches, unpushed commits, stashes, `.git` bloat (>500 MB), and `master` default branches | `git -C <repo> status --porcelain`; `git -C <repo> branch --format='%(refname:short)\|%(upstream:track)\|%(committerdate:iso8601)'`; `git -C <repo> worktree list --porcelain`; `git -C <repo> stash list`; `git -C <repo> log --branches --not --remotes --oneline`; `git -C <repo> count-objects -vH` | No |
-| Worktree classification | Separate `merged-safe-to-remove`, `prunable`, and `empty-parent` from `unmerged-WIP` or `unknown` | Check `git -C <wt> status --porcelain` and `git -C <wt> merge-base --is-ancestor HEAD origin/main`. Check stray worktrees in `.claude/worktrees`, `.worktrees`, and top-level temp directories | No |
-| Squash-merged branch detection | In squash-merge repos, `merge-base --is-ancestor` is false even after landing | When `-ForgeToken` is provided, query merged PR `head.sha` values from the forge API and run `{ echo <tip>; echo --not; echo origin/main; cat merged-heads.txt; } \| git rev-list --stdin --count`. Output `0` proves the tip landed. Without `-ForgeToken`, classify non-ancestor tips as `unknown` (`needs-judgment`) and include `git diff origin/main..HEAD --stat` | No |
+| Worktree classification | Separate mechanical candidates from work requiring review | Check `git -C <wt> status --porcelain --untracked-files=all --ignore-submodules=none`, worktree locks, and ancestry against the captured `origin/main` tip. Discover sibling `*-worktrees` directories beneath every configured repository root | No |
+| Squash-merged branch detection | In squash-merge repos, ancestry alone does not show landing | Windows accepts `-ForgeToken` together with an explicit HTTPS `-TrustedForgeOrigin`; only matching remote origins receive authenticated requests, with redirects disabled. Merged PR heads provide review evidence; squash-only candidates remain `needs-judgment`. Unix uses local ancestry evidence | No |
 
 ---
 

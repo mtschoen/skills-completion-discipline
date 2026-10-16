@@ -11,17 +11,22 @@ function Invoke-ProcessesAudit {
 
     # 1. Top processes and orphaned processes by dead parent PID
     $topMemory = [System.Collections.Generic.List[object]]::new()
-    foreach ($p in @(Get-Process -ErrorAction SilentlyContinue | Sort-Object WorkingSet64 -Descending | Select-Object -First 25)) {
-        $topMemory.Add([PSCustomObject]@{
-            name  = $p.ProcessName
-            pid   = $p.Id
-            ws_mb = [int]($p.WorkingSet64 / 1MB)
-            cpu_s = [int]($p.CPU)
-        })
+    try {
+        foreach ($p in @(Get-Process -ErrorAction Stop | Sort-Object WorkingSet64 -Descending | Select-Object -First 25)) {
+            $topMemory.Add([PSCustomObject]@{
+                name  = $p.ProcessName
+                pid   = $p.Id
+                ws_mb = [int]($p.WorkingSet64 / 1MB)
+                cpu_s = [int]($p.CPU)
+            })
+        }
+    } catch {
+        $blocked.Add("Process memory query failed: $($_.Exception.Message)")
     }
 
     $orphans = [System.Collections.Generic.List[object]]::new()
     $mcpInstances = [ordered]@{}
+    $processesVerified = $false
     try {
         $cimProcs = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop)
         $livePids = [System.Collections.Generic.HashSet[uint32]]::new()
@@ -48,6 +53,7 @@ function Invoke-ProcessesAudit {
                 }
             }
         }
+        $processesVerified = $true
     } catch {
         $blocked.Add("Win32_Process CIM query failed: $($_.Exception.Message)")
     }
@@ -55,7 +61,7 @@ function Invoke-ProcessesAudit {
     if ($orphans.Count -gt 0) {
         $pids = ($orphans | ForEach-Object { "$($_.name)($($_.pid))" }) -join ', '
         $findings.Add((New-Finding -Section 'processes' -Kind 'orphan_processes' -What "$($orphans.Count) orphaned background worker/test process(es)" -Path '' -Evidence "Parent PID no longer exists for: $pids" -Recommendation 'needs_human_judgment' -Confidence 'medium' -Rationale 'Orphaned test runners, InspectCode, or MCP workers hold RAM and file locks after parent sessions exit' -ActionOnApproval "Stop-Process -Id $(($orphans | ForEach-Object { $_.pid }) -join ',')" -Classification 'needs-judgment'))
-    } else {
+    } elseif ($processesVerified) {
         $clean.Add('No orphaned test/analyzer/MCP worker processes detected')
     }
 
@@ -105,6 +111,7 @@ function Invoke-ProcessesAudit {
 
     # 3. Non-Microsoft Scheduled Tasks with missing action binaries or failing runs
     $brokenTasks = [System.Collections.Generic.List[object]]::new()
+    $tasksVerified = $false
     try {
         foreach ($t in @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.State -ne 'Disabled' -and $_.TaskPath -notlike '\Microsoft\*' })) {
             foreach ($act in @($t.Actions)) {
@@ -116,6 +123,7 @@ function Invoke-ProcessesAudit {
                 }
             }
         }
+        $tasksVerified = $true
     } catch {
         $blocked.Add("ScheduledTask inspection failed: $($_.Exception.Message)")
     }
@@ -123,7 +131,7 @@ function Invoke-ProcessesAudit {
     if ($brokenTasks.Count -gt 0) {
         $names = ($brokenTasks | ForEach-Object { $_.task_path }) -join ', '
         $findings.Add((New-Finding -Section 'processes' -Kind 'scheduled_task_missing_exe' -What "$($brokenTasks.Count) enabled scheduled task(s) point to missing executables" -Path '' -Evidence "Missing action binaries: $names" -Recommendation 'needs_human_judgment' -Confidence 'high' -Rationale 'Scheduled tasks referencing deleted binaries fail on every trigger' -ActionOnApproval 'Disable-ScheduledTask for broken non-Microsoft tasks' -Classification 'needs-judgment'))
-    } else {
+    } elseif ($tasksVerified) {
         $clean.Add('All enabled non-Microsoft scheduled task binaries exist on disk')
     }
 
@@ -140,7 +148,7 @@ function Invoke-ProcessesAudit {
     $wslConfigPath = Join-Path $HomeDir '.wslconfig'
     $wslConfigPresent = Test-Path -LiteralPath $wslConfigPath
     if (-not $wslConfigPresent) {
-        $findings.Add((New-Finding -Section 'processes' -Kind 'wslconfig_missing' -What 'Missing ~/.wslconfig memory and reclaim policy' -Path $wslConfigPath -Evidence "$wslConfigPath does not exist" -Recommendation 'needs_human_judgment' -Confidence 'low' -Rationale 'Setting autoMemoryReclaim=gradual and a memory cap in .wslconfig prevents unbounded vmmemWSL growth' -ActionOnApproval "Create $wslConfigPath with [wsl2] autoMemoryReclaim=gradual" -Classification 'needs-judgment'))
+        $findings.Add((New-Finding -Section 'processes' -Kind 'wslconfig_missing' -What 'Missing ~/.wslconfig memory and reclaim policy' -Path $wslConfigPath -Evidence "$wslConfigPath does not exist" -Recommendation 'needs_human_judgment' -Confidence 'low' -Rationale 'A memory cap belongs in [wsl2]; autoMemoryReclaim belongs in [experimental]' -ActionOnApproval "Create $wslConfigPath with [wsl2]`nmemory=<owner-selected cap>`n[experimental]`nautoMemoryReclaim=gradual" -Classification 'needs-judgment'))
     } else {
         $clean.Add("$wslConfigPath is present")
     }

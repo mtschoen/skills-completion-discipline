@@ -10,6 +10,7 @@ param(
     [int]$MaxDepth = 1,
     [switch]$SkipElevated,
     [string]$ForgeToken = '',
+    [string]$TrustedForgeOrigin = '',
     [switch]$Json
 )
 
@@ -56,7 +57,7 @@ $sectionRaw = [ordered]@{}
 foreach ($sec in $normalizedSections) {
     $res = switch ($sec) {
         'disk'      { Invoke-DiskAudit -HomeDir $homeDir -LocalAppData $localAppData -MaxDepth $MaxDepth -IsElevated $isElevated -SkipElevated ([bool]$SkipElevated) }
-        'repos'     { Invoke-ReposAudit -HomeDir $homeDir -LocalAppData $localAppData -RepoRoots $RepoRoots -ForgeToken $ForgeToken }
+        'repos'     { Invoke-ReposAudit -HomeDir $homeDir -LocalAppData $localAppData -RepoRoots $RepoRoots -ForgeToken $ForgeToken -TrustedForgeOrigin $TrustedForgeOrigin }
         'processes' { Invoke-ProcessesAudit -HomeDir $homeDir }
         'env'       { Invoke-EnvAudit -HomeDir $homeDir }
         'harness'   { Invoke-HarnessAudit -HomeDir $homeDir }
@@ -104,7 +105,7 @@ if ($sectionRaw.Contains('repos')) {
 $w32tmText = 'not run'
 if ($sectionRaw.Contains('os')) {
     $or = $sectionRaw['os']
-    $syncLabel = if ($or.w32tm_synced) { 'synced' } else { 'unsynced' }
+    $syncLabel = if ($or.w32tm_synced) { 'synced' } else { 'not verified' }
     $w32tmText = "w32tm sync state: $syncLabel (Source: $($or.w32tm_source))"
 }
 
@@ -113,7 +114,7 @@ $reportLines.Add('# Machine Maintenance Audit Report')
 $reportLines.Add('')
 $reportLines.Add('## Summary')
 $reportLines.Add('')
-$reportLines.Add("- **Findings and reclaimable space:** $($allFindings.Count) total findings; $(Format-Bytes $safeReclaimBytes) safe-mechanical reclaimable. Largest cache candidates: $topCachesText.")
+$reportLines.Add("- **Findings and candidate space:** $($allFindings.Count) total findings; $(Format-Bytes $safeReclaimBytes) safe-mechanical candidate bytes (upper bound). Largest cache candidates: $topCachesText.")
 $reportLines.Add("- **PATH value kind and environment:** $pathKindText.")
 $reportLines.Add("- **Repositories and worktrees:** $worktreeText.")
 $reportLines.Add("- **OS and clock health:** $w32tmText.")
@@ -132,7 +133,7 @@ if ($allFindings.Count -eq 0) {
         $reportLines.Add("### Section: $sec")
         $reportLines.Add('')
         foreach ($f in $secFindings) {
-            $impactStr = if ($f.reclaim_bytes -gt 0) { "$(Format-Bytes $f.reclaim_bytes) reclaimable" } else { $f.classification }
+            $impactStr = if ($f.reclaim_bytes -gt 0) { "$(Format-Bytes $f.reclaim_bytes) candidate bytes (upper bound)" } else { $f.classification }
             $reportLines.Add("#### F${idx}: $($f.what)")
             $reportLines.Add('')
             $reportLines.Add("- **What:** $($f.what)")

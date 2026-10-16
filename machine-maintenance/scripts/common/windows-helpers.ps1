@@ -39,7 +39,11 @@ function New-Finding {
         [ValidateSet('safe-mechanical', 'needs-judgment', 'needs-elevation')][string]$Classification = 'needs-judgment',
         [int64]$ReclaimBytes = 0,
         [string]$Precondition = 'none',
-        [string]$Action = ''
+        [string]$Action = '',
+        [string]$AuditedHead = '',
+        [string]$AuditedBranch = '',
+        [string]$MergeRef = '',
+        [string]$MergeHead = ''
     )
     if ([string]::IsNullOrWhiteSpace($Action)) {
         $Action = $ActionOnApproval
@@ -59,6 +63,10 @@ function New-Finding {
         reclaim_bytes      = [int64]$ReclaimBytes
         precondition       = $Precondition
         action             = $Action
+        audited_head       = $AuditedHead
+        audited_branch     = $AuditedBranch
+        merge_ref          = $MergeRef
+        merge_head         = $MergeHead
     }
 }
 
@@ -129,7 +137,8 @@ function Invoke-CommandWithTimeout {
         [Parameter(Mandatory)][string]$FilePath,
         [string[]]$ArgumentList = @(),
         [int]$TimeoutSeconds = 15,
-        [string]$WorkingDirectory = ''
+        [string]$WorkingDirectory = '',
+        [hashtable]$Environment = @{}
     )
     $out = [ordered]@{
         exit_code = -1
@@ -142,9 +151,28 @@ function Invoke-CommandWithTimeout {
         $cmd = Get-Command -Name $FilePath -ErrorAction Stop
         $psi = [System.Diagnostics.ProcessStartInfo]::new()
         $psi.FileName = $cmd.Source
+        $extension = [IO.Path]::GetExtension($cmd.Source)
+        if ($extension -eq '.ps1') {
+            $psi.FileName = (Get-Process -Id $PID).Path
+            foreach ($prefix in @('-NoProfile', '-NonInteractive', '-File', $cmd.Source)) {
+                $psi.ArgumentList.Add($prefix)
+            }
+        } elseif ($extension -in @('.cmd', '.bat')) {
+            # cmd.exe interprets metacharacters even inside some quoted expansions.
+            # Refuse those inputs rather than allowing a shim to inject commands.
+            $tokens = @($cmd.Source) + $ArgumentList
+            foreach ($token in $tokens) {
+                if ($token -match '["%!?&|<>^\r\n]') { throw 'Unsafe cmd shim argument' }
+            }
+            $psi.FileName = $env:ComSpec
+            # cmd /s /c has its own outer-quote rules, not argv serialization.
+            $psi.Arguments = '/d /s /c "' + (($tokens | ForEach-Object { '"' + $_ + '"' }) -join ' ') + '"'
+            $ArgumentList = @()
+        }
         foreach ($arg in $ArgumentList) {
             $psi.ArgumentList.Add($arg)
         }
+        foreach ($key in $Environment.Keys) { $psi.Environment[$key] = [string]$Environment[$key] }
         if (-not [string]::IsNullOrWhiteSpace($WorkingDirectory) -and (Test-Path -LiteralPath $WorkingDirectory)) {
             $psi.WorkingDirectory = $WorkingDirectory
         }

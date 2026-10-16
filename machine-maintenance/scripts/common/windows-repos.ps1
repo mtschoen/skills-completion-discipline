@@ -5,22 +5,28 @@ function Test-SquashMergedTip {
     param(
         [Parameter(Mandatory)][string]$RepoPath,
         [Parameter(Mandatory)][string]$TipSha,
-        [Parameter(Mandatory)][string]$ForgeToken
+        [Parameter(Mandatory)][string]$ForgeToken,
+        [string]$TrustedForgeOrigin = ''
     )
     if ([string]::IsNullOrWhiteSpace($ForgeToken)) {
         return $false
     }
     try {
         $remoteUrl = (& git -C $RepoPath remote get-url origin 2>$null)
-        if (-not $remoteUrl -or $remoteUrl -notmatch '^(https?://[^/]+)/([^/]+)/([^/.]+?)(\.git)?$') {
+        $trusted = $null
+        if (-not [Uri]::TryCreate($TrustedForgeOrigin, [UriKind]::Absolute, [ref]$trusted) -or
+            $trusted.Scheme -ne 'https' -or $trusted.UserInfo -or $trusted.AbsolutePath -ne '/' -or
+            $trusted.Query -or $trusted.Fragment) { return $false }
+        if (-not $remoteUrl -or $remoteUrl -notmatch '^(https://[^/]+)/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(\.git)?$') {
             return $false
         }
         $baseUrl = $Matches[1]
         $owner = $Matches[2]
         $repo = $Matches[3]
+        if ($baseUrl -ne $trusted.GetLeftPart([UriPartial]::Authority)) { return $false }
         $headers = @{ Authorization = "token $ForgeToken" }
         $apiUrl = "$baseUrl/api/v1/repos/$owner/$repo/pulls?state=closed&limit=50"
-        $prs = Invoke-RestMethod -Uri $apiUrl -Headers $headers -Method Get -TimeoutSec 10 -ErrorAction Stop
+        $prs = Invoke-RestMethod -Uri $apiUrl -Headers $headers -Method Get -MaximumRedirection 0 -TimeoutSec 10 -ErrorAction Stop
         $mergedHeads = [System.Collections.Generic.List[string]]::new()
         foreach ($pr in @($prs)) {
             if ($pr.merged -and $pr.head -and $pr.head.sha) {
@@ -47,7 +53,8 @@ function Invoke-ReposAudit {
         [Parameter(Mandatory)][string]$HomeDir,
         [Parameter(Mandatory)][string]$LocalAppData,
         [string[]]$RepoRoots = @(),
-        [string]$ForgeToken = ''
+        [string]$ForgeToken = '',
+        [string]$TrustedForgeOrigin = ''
     )
     $findings = [System.Collections.Generic.List[object]]::new()
     $clean = [System.Collections.Generic.List[string]]::new()
@@ -81,7 +88,7 @@ function Invoke-ReposAudit {
             $findings.Add((New-Finding -Section 'repos' -Kind 'repo_corrupt_git' -What "Corrupt or unreadable .git in $repo" -Path $repo -Evidence 'git rev-parse HEAD failed' -Recommendation 'needs_human_judgment' -Confidence 'high' -Rationale 'Broken git directory cannot be inspected normally' -ActionOnApproval "Inspect $repo\.git" -Classification 'needs-judgment'))
             continue
         }
-        $dirtyLines = @(& git -C $repo status --porcelain 2>$null)
+        $dirtyLines = @(& git -C $repo status --porcelain --untracked-files=all --ignore-submodules=none 2>$null)
         $dirtyCount = $dirtyLines.Count
 
         $branchLines = @(& git -C $repo branch --format='%(refname:short)|%(upstream:track)|%(committerdate:iso8601)' 2>$null)
@@ -125,7 +132,10 @@ function Invoke-ReposAudit {
     }
 
     # Sibling *-worktrees directories
-    foreach ($wtParent in @(Get-ChildItem -LiteralPath $HomeDir -Directory -Filter '*-worktrees' -ErrorAction SilentlyContinue)) {
+    $worktreeParents = @(foreach ($root in $RepoRoots) {
+        Get-ChildItem -LiteralPath $root -Directory -Filter '*-worktrees' -ErrorAction SilentlyContinue
+    })
+    foreach ($wtParent in $worktreeParents) {
         $children = @(Get-ChildItem -LiteralPath $wtParent.FullName -Force -ErrorAction SilentlyContinue)
         if ($children.Count -eq 0) {
             $staleWorktreeCount++
@@ -133,7 +143,7 @@ function Invoke-ReposAudit {
             continue
         }
         $parentRepoName = $wtParent.Name -replace '-worktrees$', ''
-        $parentRepoPath = Join-Path $HomeDir $parentRepoName
+        $parentRepoPath = Join-Path $wtParent.Parent.FullName $parentRepoName
         foreach ($wtDir in @($children | Where-Object { $_.PSIsContainer })) {
             $wtPath = $wtDir.FullName
             if ($wtPath -eq $PSScriptRoot -or $PSScriptRoot.StartsWith($wtPath, [System.StringComparison]::OrdinalIgnoreCase)) {
@@ -141,22 +151,35 @@ function Invoke-ReposAudit {
                 continue
             }
             $wtBranch = (& git -C $wtPath rev-parse --abbrev-ref HEAD 2>$null)
+            $wtBranchRef = (& git -C $wtPath symbolic-ref -q HEAD 2>$null)
+            $branchReadable = $LASTEXITCODE -in @(0, 1)
             $wtTip = (& git -C $wtPath rev-parse HEAD 2>$null)
-            $wtDirty = @(& git -C $wtPath status --porcelain 2>$null).Count
+            $wtMergeHead = (& git -C $wtPath rev-parse --verify refs/remotes/origin/main 2>$null)
+            $mergeReadable = $LASTEXITCODE -eq 0
+            $wtDirty = @(& git -C $wtPath status --porcelain --untracked-files=all --ignore-submodules=none 2>$null).Count
+            $statusReadable = $LASTEXITCODE -eq 0
+            $gitDirectory = (& git -C $wtPath rev-parse --absolute-git-dir 2>$null)
+            $isLocked = -not $gitDirectory -or (Test-Path -LiteralPath (Join-Path "$gitDirectory" 'locked'))
+            if ($gitDirectory) {
+                try { $isLocked = $isLocked -or @(Get-ChildItem -LiteralPath "$gitDirectory" -Filter '*.lock' -Force -ErrorAction Stop).Count -gt 0 }
+                catch { $isLocked = $true }
+            }
             $isAncestor = $false
-            if ($wtTip) {
-                (& git -C $wtPath merge-base --is-ancestor HEAD origin/main 2>$null)
+            if ($wtTip -and $mergeReadable) {
+                (& git -C $wtPath merge-base --is-ancestor "$wtTip" "$wtMergeHead" 2>$null)
                 if ($LASTEXITCODE -eq 0) { $isAncestor = $true }
             }
             $isSquashMerged = $false
             if (-not $isAncestor -and $wtTip -and -not [string]::IsNullOrWhiteSpace($ForgeToken) -and (Test-Path -LiteralPath $parentRepoPath)) {
-                $isSquashMerged = Test-SquashMergedTip -RepoPath $parentRepoPath -TipSha "$wtTip" -ForgeToken $ForgeToken
+                $isSquashMerged = Test-SquashMergedTip -RepoPath $parentRepoPath -TipSha "$wtTip" -ForgeToken $ForgeToken -TrustedForgeOrigin $TrustedForgeOrigin
             }
 
-            $statusClass = if ($wtDirty -gt 0) {
+            $statusClass = if ($wtDirty -gt 0 -or -not $statusReadable -or -not $branchReadable -or $isLocked) {
                 'unmerged-WIP'
-            } elseif ($isAncestor -or $isSquashMerged) {
+            } elseif ($isAncestor) {
                 'merged-safe-to-remove'
+            } elseif ($isSquashMerged) {
+                'squash-merged-needs-review'
             } elseif ([string]::IsNullOrWhiteSpace($ForgeToken)) {
                 'unknown'
             } else {
@@ -173,7 +196,7 @@ function Invoke-ReposAudit {
 
             if ($statusClass -eq 'merged-safe-to-remove') {
                 $staleWorktreeCount++
-                $findings.Add((New-Finding -Section 'repos' -Kind 'worktree_merged_clean' -What "Merged clean worktree $($wtDir.Name) ($wtBranch)" -Path $wtPath -Evidence "Clean working tree; branch tip $wtTip is merged into origin/main" -Recommendation 'delete' -Confidence 'high' -Rationale 'Worktree is clean and its commits have landed on origin/main; use double --force in case of submodules' -ActionOnApproval "git -C '$parentRepoPath' worktree remove --force --force '$wtPath'" -Classification 'safe-mechanical' -Precondition 'worktree_clean'))
+                $findings.Add((New-Finding -Section 'repos' -Kind 'worktree_merged_clean' -What "Merged clean worktree $($wtDir.Name) ($wtBranch)" -Path $wtPath -Evidence "Clean working tree; branch tip $wtTip is merged into origin/main at $wtMergeHead" -Recommendation 'delete' -Confidence 'high' -Rationale 'Clean unlocked worktree with identity, merge reference, and ancestry proof revalidated before double-force removal for submodules' -ActionOnApproval "git -C '$parentRepoPath' worktree remove --force --force '$wtPath'" -Classification 'safe-mechanical' -Precondition 'worktree_clean' -AuditedHead "$wtTip" -AuditedBranch "$wtBranchRef" -MergeRef 'refs/remotes/origin/main' -MergeHead "$wtMergeHead"))
             } else {
                 $staleWorktreeCount++
                 $findings.Add((New-Finding -Section 'repos' -Kind 'worktree_needs_review' -What "Worktree $($wtDir.Name) ($wtBranch, status: $statusClass, dirty: $wtDirty)" -Path $wtPath -Evidence "Parent: $parentRepoPath, branch: $wtBranch, dirty files: $wtDirty, classification: $statusClass" -Recommendation 'needs_human_judgment' -Confidence 'medium' -Rationale 'Worktree has uncommitted changes or non-ancestor commits requiring diff review or -ForgeToken squash-merge verification' -ActionOnApproval "git -C '$wtPath' status -sb; git -C '$wtPath' diff origin/main..HEAD --stat" -Classification 'needs-judgment'))

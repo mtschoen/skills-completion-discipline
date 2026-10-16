@@ -71,26 +71,44 @@ function Invoke-OsAudit {
     $w32tmRes = Invoke-CommandWithTimeout -FilePath 'w32tm.exe' -ArgumentList @('/query', '/status') -TimeoutSeconds 10
     $w32tmSource = 'Unknown'
     $w32tmSynced = $false
-    if ($w32tmRes.exit_code -eq 0 -and $w32tmRes.stdout) {
+    $w32tmLeapIndicator = $null
+    $w32tmStratum = $null
+    if (-not $w32tmRes.timed_out -and -not $w32tmRes.error -and $w32tmRes.exit_code -eq 0 -and $w32tmRes.stdout) {
         if ($w32tmRes.stdout -match '(?m)^Source:\s*(.+)$') {
             $w32tmSource = $Matches[1].Trim()
         }
-        if ($w32tmSource -and $w32tmSource -notmatch '(?i)(Local CMOS Clock|Free-running System Clock)') {
+        if ($w32tmRes.stdout -match '(?m)^Leap Indicator:[ \t]*([0-3])(?:[ \t]*\([^\r\n]*\))?[ \t]*\r?$') {
+            $w32tmLeapIndicator = [int]$Matches[1]
+        }
+        if ($w32tmRes.stdout -match '(?m)^Stratum:[ \t]*(\d{1,2})(?:[ \t]*\([^\r\n]*\))?[ \t]*\r?$') {
+            $w32tmStratum = [int]$Matches[1]
+        }
+        if ($w32tmSource -and $w32tmSource -notmatch '(?i)(^Unknown$|Local CMOS Clock|Free-running System Clock)' -and
+            $null -ne $w32tmLeapIndicator -and $w32tmLeapIndicator -in @(0, 1, 2) -and
+            $null -ne $w32tmStratum -and $w32tmStratum -ge 1 -and $w32tmStratum -le 15) {
             $w32tmSynced = $true
         }
+        if ($w32tmSource -eq 'Unknown') {
+            $blocked.Add('Windows Time source could not be parsed from w32tm status')
+        }
+        if ($null -eq $w32tmLeapIndicator -or $null -eq $w32tmStratum) {
+            $blocked.Add('Windows Time synchronization could not be verified: Leap Indicator or Stratum is missing or unrecognized')
+        }
     } else {
+        $blocked.Add("Windows Time status query failed (exit=$($w32tmRes.exit_code)): $($w32tmRes.error) $($w32tmRes.stderr)")
         $w32Svc = Get-Service -Name 'w32time' -ErrorAction SilentlyContinue
         $w32tmSource = if ($w32Svc) { "Service $($w32Svc.Status) ($($w32Svc.StartType))" } else { 'Unavailable' }
     }
 
     if (-not $w32tmSynced) {
-        $findings.Add((New-Finding -Section 'os' -Kind 'w32tm_unsynced' -What "Windows Time (w32tm) is unsynced (Source: $w32tmSource)" -Path '' -Evidence "w32tm /query /status reported Source: $w32tmSource" -Recommendation 'needs_human_judgment' -Confidence 'high' -Rationale 'Running on the Local CMOS Clock or with w32time stopped causes clock drift that breaks TLS, OAuth, and build timestamps' -ActionOnApproval 'Set-Service w32time -StartupType Automatic; Start-Service w32time; w32tm /resync /rediscover' -Classification 'needs-elevation'))
+        $findings.Add((New-Finding -Section 'os' -Kind 'w32tm_unsynced' -What "Windows Time (w32tm) synchronization is not verified (Source: $w32tmSource)" -Path '' -Evidence "w32tm /query /status: Source=$w32tmSource; Leap Indicator=$w32tmLeapIndicator; Stratum=$w32tmStratum" -Recommendation 'needs_human_judgment' -Confidence 'high' -Rationale 'A recognized source, synchronized leap indicator, and valid stratum are required to verify synchronization; clock drift can break TLS, OAuth, and build timestamps' -ActionOnApproval 'Inspect w32tm /query /status and service state; if unsynchronized, configure w32time and resync during an idle window' -Classification 'needs-elevation'))
     } else {
         $clean.Add("Windows Time synced (Source: $w32tmSource)")
     }
 
     # 4. PnP problem devices
     $pnpProblems = [System.Collections.Generic.List[object]]::new()
+    $pnpVerified = $false
     try {
         foreach ($dev in @(Get-PnpDevice -ErrorAction Stop | Where-Object { $_.Status -ne 'OK' -and $_.Status -ne 'Unknown' })) {
             $pnpProblems.Add([PSCustomObject]@{
@@ -100,11 +118,14 @@ function Invoke-OsAudit {
                 instance_id = [string]$dev.InstanceId
             })
         }
-    } catch {}
+        $pnpVerified = $true
+    } catch {
+        $blocked.Add("PnP device query failed: $($_.Exception.Message)")
+    }
     if ($pnpProblems.Count -gt 0) {
         $devSummary = ($pnpProblems | Select-Object -First 5 | ForEach-Object { "$($_.name) [$($_.instance_id)] ($($_.status))" }) -join '; '
         $findings.Add((New-Finding -Section 'os' -Kind 'pnp_problem_devices' -What "$($pnpProblems.Count) PnP device(s) in non-OK state" -Path '' -Evidence $devSummary -Recommendation 'needs_human_judgment' -Confidence 'medium' -Rationale 'Ghost or degraded PnP devices should be inspected or removed via pnputil' -ActionOnApproval 'Inspect problem devices and remove ghost entries with pnputil /remove-device <InstanceId>' -Classification 'needs-elevation'))
-    } else {
+    } elseif ($pnpVerified) {
         $clean.Add('All active PnP devices report Status OK')
     }
 
@@ -146,6 +167,8 @@ function Invoke-OsAudit {
         pending_reboot     = $pendingReasons
         w32tm_source       = $w32tmSource
         w32tm_synced       = $w32tmSynced
+        w32tm_leap_indicator = $w32tmLeapIndicator
+        w32tm_stratum      = $w32tmStratum
         pnp_problems       = $pnpProblems
         stability_index    = $stabilityIndex
         defender           = $defender

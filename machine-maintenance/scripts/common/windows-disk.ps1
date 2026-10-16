@@ -19,10 +19,10 @@ function Invoke-DiskAudit {
         @{ Name = 'npm-cache'; Path = (Join-Path $LocalAppData 'npm-cache'); Kind = 'cache_npm'; Class = 'safe-mechanical'; Pre = 'process_stopped:npm'; Cmd = 'npm cache clean --force'; Threshold = 200MB; Rationale = 'Regenerable npm tarball cache' },
         @{ Name = 'pnpm store'; Path = (Join-Path $LocalAppData 'pnpm'); Kind = 'cache_pnpm'; Class = 'safe-mechanical'; Pre = 'process_stopped:pnpm'; Cmd = 'pnpm store prune'; Threshold = 200MB; Rationale = 'Prunes unreferenced packages from pnpm content-addressed store' },
         @{ Name = 'pnpm-cache'; Path = (Join-Path $LocalAppData 'pnpm-cache'); Kind = 'cache_pnpm_http'; Class = 'safe-mechanical'; Pre = 'process_stopped:pnpm'; Cmd = "Remove-Item -LiteralPath '$(Join-Path $LocalAppData 'pnpm-cache')' -Recurse -Force"; Threshold = 200MB; Rationale = 'Regenerable pnpm metadata cache' },
-        @{ Name = 'Yarn cache'; Path = (Join-Path $LocalAppData 'Yarn'); Kind = 'cache_yarn'; Class = 'safe-mechanical'; Pre = 'none'; Cmd = 'yarn cache clean'; Threshold = 200MB; Rationale = 'Regenerable Yarn cache' },
+        @{ Name = 'Yarn cache'; Path = (Join-Path $LocalAppData 'Yarn\Cache'); Kind = 'cache_yarn'; Class = 'safe-mechanical'; Pre = 'process_stopped:yarn,node'; Cmd = "Remove-Item -LiteralPath '$(Join-Path $LocalAppData 'Yarn\Cache')' -Recurse -Force"; Threshold = 200MB; Rationale = 'Regenerable Yarn cache' },
         @{ Name = 'uv cache'; Path = (Join-Path $LocalAppData 'uv'); Kind = 'cache_uv'; Class = 'safe-mechanical'; Pre = 'no_uv_lock'; Cmd = 'uv cache prune'; Threshold = 200MB; Rationale = 'Use uv cache prune only; never run uv cache clean because venvs are hard-linked into the cache' },
         @{ Name = 'pip cache'; Path = (Join-Path $LocalAppData 'pip'); Kind = 'cache_pip'; Class = 'safe-mechanical'; Pre = 'process_stopped:pip'; Cmd = 'pip cache purge'; Threshold = 200MB; Rationale = 'Regenerable pip HTTP wheel cache' },
-        @{ Name = 'NuGet global packages'; Path = (Join-Path $HomeDir '.nuget\packages'); Kind = 'cache_nuget'; Class = 'safe-mechanical'; Pre = 'process_stopped:dotnet,MSBuild,VBCSCompiler'; Cmd = 'dotnet nuget locals all --clear'; Threshold = 500MB; Rationale = 'NuGet package cache; re-downloaded on next dotnet restore when no build is active' },
+        @{ Name = 'NuGet global packages'; Path = (Join-Path $HomeDir '.nuget\packages'); Kind = 'cache_nuget'; Class = 'safe-mechanical'; Pre = 'process_stopped:dotnet,MSBuild,VBCSCompiler'; Cmd = 'dotnet nuget locals global-packages --clear'; Threshold = 500MB; Rationale = 'NuGet package cache; re-downloaded on next dotnet restore when no build is active' },
         @{ Name = 'NuGet local http cache'; Path = (Join-Path $LocalAppData 'NuGet'); Kind = 'cache_nuget_http'; Class = 'safe-mechanical'; Pre = 'process_stopped:dotnet,MSBuild,VBCSCompiler'; Cmd = 'dotnet nuget locals http-cache --clear'; Threshold = 200MB; Rationale = 'NuGet HTTP cache' },
         @{ Name = 'Cargo home'; Path = (Join-Path $HomeDir '.cargo'); Kind = 'cache_cargo'; Class = 'needs-judgment'; Pre = 'process_stopped:cargo,rustc'; Cmd = "Inspect $(Join-Path $HomeDir '.cargo\registry\cache')"; Threshold = 1GB; Rationale = 'Cargo binaries and registry cache' },
         @{ Name = 'Rustup toolchains'; Path = (Join-Path $HomeDir '.rustup'); Kind = 'cache_rustup'; Class = 'needs-judgment'; Pre = 'process_stopped:cargo,rustc'; Cmd = 'rustup toolchain list'; Threshold = 2GB; Rationale = 'Rustup installed toolchains' },
@@ -36,7 +36,60 @@ function Invoke-DiskAudit {
         @{ Name = 'Unity local cache'; Path = (Join-Path $LocalAppData 'Unity'); Kind = 'cache_unity'; Class = 'needs-judgment'; Pre = 'process_stopped:Unity'; Cmd = "Inspect $(Join-Path $LocalAppData 'Unity\cache')"; Threshold = 2GB; Rationale = 'Unity package and GI cache' }
     )
 
+    # Only cache kinds with validated cleanup handlers can be mechanical actions.
+    $supportedMechanicalCacheKinds = @('cache_npm', 'cache_pnpm', 'cache_uv', 'cache_pip', 'cache_nuget', 'cache_yarn')
+    $packageCacheQueries = @{
+        cache_pip = @{ File = 'pip'; Arguments = @('cache', 'dir') }
+        cache_uv = @{ File = 'uv'; Arguments = @('cache', 'dir') }
+        cache_npm = @{ File = 'npm'; Arguments = @('config', 'get', 'cache') }
+        cache_pnpm = @{ File = 'pnpm'; Arguments = @('store', 'path') }
+        cache_nuget = @{ File = 'dotnet'; Arguments = @('nuget', 'locals', 'global-packages', '--list') }
+    }
     foreach ($t in $targets) {
+        if ($packageCacheQueries.ContainsKey($t.Kind)) {
+            try {
+                $query = $packageCacheQueries[$t.Kind]
+                $queryResult = Invoke-CommandWithTimeout -FilePath $query.File -ArgumentList $query.Arguments -TimeoutSeconds 15
+                if ($queryResult.exit_code -ne 0 -or $queryResult.error -or $queryResult.timed_out) {
+                    throw "Cache location query failed (exit=$($queryResult.exit_code), timeout=$($queryResult.timed_out)): $($queryResult.error) $($queryResult.stderr)"
+                }
+                $effectivePath = ([string]$queryResult.stdout).Trim()
+                if ($t.Kind -eq 'cache_nuget') {
+                    if ($effectivePath -notmatch '^global-packages: ([^\r\n]+)$') {
+                        throw 'Unrecognized NuGet global-packages location response'
+                    }
+                    $effectivePath = $Matches[1].Trim()
+                }
+                if ([string]::IsNullOrWhiteSpace($effectivePath) -or $effectivePath -match '[\r\n]' -or
+                    -not [IO.Path]::IsPathFullyQualified($effectivePath)) {
+                    throw 'Cache location query did not return one absolute directory path'
+                }
+                $effectivePath = [IO.Path]::GetFullPath($effectivePath).TrimEnd('\', '/')
+                if ($effectivePath -eq [IO.Path]::GetPathRoot($effectivePath).TrimEnd('\', '/')) {
+                    throw 'Cache location query returned a filesystem root'
+                }
+                $t.Path = $effectivePath
+                $quotedPath = $effectivePath.Replace("'", "''")
+                $t.Cmd = switch ($t.Kind) {
+                    'cache_pip' { "pip --cache-dir '$quotedPath' cache purge" }
+                    'cache_uv' { "uv --cache-dir '$quotedPath' cache prune" }
+                    'cache_npm' { "npm --cache '$quotedPath' cache clean --force" }
+                    'cache_pnpm' {
+                        $storeRoot = if ((Split-Path -Leaf $effectivePath) -match '^v\d+$') { Split-Path -Parent $effectivePath } else { $effectivePath }
+                        "pnpm --store-dir '$($storeRoot.Replace("'", "''"))' store prune"
+                    }
+                    'cache_nuget' { "`$env:NUGET_PACKAGES = '$quotedPath'; dotnet nuget locals global-packages --clear" }
+                }
+            } catch {
+                $blocked.Add("$($t.Kind) effective cache location blocked: $($_.Exception.Message)")
+                continue
+            }
+        }
+        if ($t.Class -eq 'safe-mechanical' -and $t.Kind -notin $supportedMechanicalCacheKinds) {
+            $t.Class = 'needs-judgment'
+            $t.Rationale += '; no validated cleanup handler exists for this target, so the owner must verify scope and active users before selecting files'
+            $t.Cmd = "Review $($t.Path) and select disposable files after verifying application use and cache boundaries"
+        }
         $m = Measure-TreeFast -LiteralPath $t.Path -TimeoutSeconds 6
         if ($m.exists) {
             $cacheTable.Add([PSCustomObject]@{
@@ -64,25 +117,27 @@ function Invoke-DiskAudit {
     $tempRoot = Join-Path $LocalAppData 'Temp'
     $tempChildren = [System.Collections.Generic.List[object]]::new()
     if (Test-Path -LiteralPath $tempRoot) {
-        $pytestBytes = [int64]0
-        $pytestCount = 0
+        $pytestDirectories = [System.Collections.Generic.List[object]]::new()
+        [int64]$pytestBytes = 0
         foreach ($child in @(Get-ChildItem -LiteralPath $tempRoot -Force -ErrorAction SilentlyContinue | Select-Object -First 80)) {
-            if ($child.Name -like 'pytest-of-*') {
+            if ($child.PSIsContainer -and $child.Name -like 'pytest-of-*') {
                 $cm = Measure-TreeFast -LiteralPath $child.FullName -TimeoutSeconds 2
+                $pytestDirectories.Add([PSCustomObject]@{ path = $child.FullName; bytes = $cm.bytes })
                 $pytestBytes += $cm.bytes
-                $pytestCount++
                 continue
             }
             if ($child.PSIsContainer -and ($child.Name -in @('opencode', 'claude', 'uv', 'pip', 'npm', 'MSBuildTemp'))) {
                 $cm = Measure-TreeFast -LiteralPath $child.FullName -TimeoutSeconds 3
                 $tempChildren.Add([PSCustomObject]@{ name = $child.Name; path = $child.FullName; bytes = $cm.bytes; file_count = $cm.file_count })
                 if ($child.Name -eq 'opencode' -and $cm.bytes -ge 100MB) {
-                    $findings.Add((New-Finding -Section 'disk' -Kind 'temp_opencode_diag' -What "Temp opencode diagnostic artifacts ($(Format-Bytes $cm.bytes))" -Path $child.FullName -Evidence "$($child.FullName): $(Format-Bytes $cm.bytes)" -Recommendation 'delete' -Confidence 'high' -Rationale 'Diagnostic DB/scratch copies in Temp' -ActionOnApproval "Remove-Item -LiteralPath '$($child.FullName)' -Recurse -Force" -Classification 'safe-mechanical' -ReclaimBytes $cm.bytes -Precondition 'none'))
+                    $findings.Add((New-Finding -Section 'disk' -Kind 'temp_opencode_diag' -What "Temp opencode scratch artifacts ($(Format-Bytes $cm.bytes))" -Path $child.FullName -Evidence "$($child.FullName): $(Format-Bytes $cm.bytes)" -Recommendation 'needs_human_judgment' -Confidence 'medium' -Rationale 'Scratch directories may contain active clones, databases, or uncommitted work' -ActionOnApproval "Review contents and active users of $($child.FullName) before selecting disposable artifacts" -Classification 'needs-judgment' -ReclaimBytes 0 -Precondition 'process_stopped:opencode'))
                 }
             }
         }
         if ($pytestBytes -ge 50MB) {
-            $findings.Add((New-Finding -Section 'disk' -Kind 'temp_pytest_dirs' -What "Temp pytest-of-* directories ($(Format-Bytes $pytestBytes))" -Path $tempRoot -Evidence "$pytestCount pytest-of-* directories in $tempRoot totalling $(Format-Bytes $pytestBytes)" -Recommendation 'delete' -Confidence 'high' -Rationale 'Leftover pytest temporary directories' -ActionOnApproval "Get-ChildItem -LiteralPath '$tempRoot' -Filter 'pytest-of-*' -Directory | Remove-Item -Recurse -Force" -Classification 'safe-mechanical' -ReclaimBytes $pytestBytes -Precondition 'process_stopped:pytest'))
+            foreach ($directory in $pytestDirectories) {
+                $findings.Add((New-Finding -Section 'disk' -Kind 'temp_pytest_dirs' -What "Pytest temporary directory ($(Format-Bytes $directory.bytes))" -Path $directory.path -Evidence "$($directory.path): $(Format-Bytes $directory.bytes)" -Recommendation 'delete' -Confidence 'high' -Rationale 'Leftover pytest temporary directory; verify no test runner is active' -ActionOnApproval "Remove-Item -LiteralPath '$($directory.path)' -Recurse -Force" -Classification 'safe-mechanical' -ReclaimBytes $directory.bytes -Precondition 'process_stopped:pytest,python,pythonw'))
+            }
         }
     }
 
@@ -92,17 +147,22 @@ function Invoke-DiskAudit {
         @{ Name = 'Edge'; Root = (Join-Path $LocalAppData 'Microsoft\Edge\User Data'); Proc = 'msedge'; Kind = 'cache_browser_edge' }
     )) {
         if (Test-Path -LiteralPath $browser.Root) {
-            [int64]$bBytes = 0
-            foreach ($prof in @(Get-ChildItem -LiteralPath $browser.Root -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' })) {
+            $browserCaches = [System.Collections.Generic.List[object]]::new()
+            [int64]$browserBytes = 0
+            foreach ($prof in @(Get-ChildItem -LiteralPath $browser.Root -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -match '^Profile \d+$' })) {
                 foreach ($sub in @('Cache', 'Code Cache', 'GPUCache')) {
                     $sp = Join-Path $prof.FullName $sub
                     if (Test-Path -LiteralPath $sp) {
-                        $bBytes += (Measure-TreeFast -LiteralPath $sp -TimeoutSeconds 2).bytes
+                        $cacheMeasure = Measure-TreeFast -LiteralPath $sp -TimeoutSeconds 2
+                        $browserBytes += $cacheMeasure.bytes
+                        $browserCaches.Add([PSCustomObject]@{ path = $sp; bytes = $cacheMeasure.bytes })
                     }
                 }
             }
-            if ($bBytes -ge 250MB) {
-                $findings.Add((New-Finding -Section 'disk' -Kind $browser.Kind -What "$($browser.Name) profile caches ($(Format-Bytes $bBytes))" -Path $browser.Root -Evidence "$($browser.Root) Cache/Code Cache/GPUCache total $(Format-Bytes $bBytes)" -Recommendation 'delete' -Confidence 'high' -Rationale 'Browser HTTP/script/GPU caches are regenerable when browser is closed' -ActionOnApproval "Clear $($browser.Name) Cache, Code Cache, and GPUCache under $($browser.Root)" -Classification 'safe-mechanical' -ReclaimBytes $bBytes -Precondition "process_stopped:$($browser.Proc)"))
+            if ($browserBytes -ge 250MB) {
+                foreach ($cache in $browserCaches) {
+                    $findings.Add((New-Finding -Section 'disk' -Kind $browser.Kind -What "$($browser.Name) cache ($(Format-Bytes $cache.bytes))" -Path $cache.path -Evidence "$($cache.path): $(Format-Bytes $cache.bytes)" -Recommendation 'delete' -Confidence 'high' -Rationale 'Only this HTTP/script/GPU cache is regenerable; profile data must be preserved' -ActionOnApproval "Remove-Item -LiteralPath '$($cache.path)' -Recurse -Force" -Classification 'safe-mechanical' -ReclaimBytes $cache.bytes -Precondition "process_stopped:$($browser.Proc)"))
+                }
             }
         }
     }
@@ -184,7 +244,9 @@ function Invoke-DiskAudit {
     # Elevated DISM component store check
     if ($IsElevated -and -not $SkipElevated) {
         $dismRes = Invoke-CommandWithTimeout -FilePath 'dism.exe' -ArgumentList @('/Online', '/Cleanup-Image', '/AnalyzeComponentStore') -TimeoutSeconds 60
-        if ($dismRes.stdout -match 'Component Store Cleanup Recommended\s*:\s*Yes') {
+        if ($dismRes.timed_out -or $dismRes.error -or $dismRes.exit_code -ne 0 -or $dismRes.stdout -notmatch '(?m)^\s*Component Store Cleanup Recommended\s*:\s*(Yes|No)\s*$') {
+            $blocked.Add("DISM component store analysis failed or returned unrecognized output (exit=$($dismRes.exit_code), timeout=$($dismRes.timed_out)): $($dismRes.error) $($dismRes.stderr)")
+        } elseif ($dismRes.stdout -match 'Component Store Cleanup Recommended\s*:\s*Yes') {
             $findings.Add((New-Finding -Section 'disk' -Kind 'dism_component_store' -What 'WinSxS component store cleanup recommended by DISM' -Path 'C:\Windows\WinSxS' -Evidence 'DISM AnalyzeComponentStore reported Cleanup Recommended: Yes' -Recommendation 'delete' -Confidence 'high' -Rationale 'Reclaims superseded WinSxS component packages' -ActionOnApproval 'dism /Online /Cleanup-Image /StartComponentCleanup' -Classification 'needs-elevation' -ReclaimBytes 0))
         } else {
             $clean.Add('WinSxS component store analyze clean')
