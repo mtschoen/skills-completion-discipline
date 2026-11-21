@@ -204,9 +204,16 @@ function Invoke-ReposAudit {
     # Check stray git worktrees/clones in Temp (one level deep)
     $tempRoot = Join-Path $LocalAppData 'Temp'
     $tempGitDirs = [System.Collections.Generic.List[string]]::new()
+    $tempScanIncomplete = $false
     if (Test-Path -LiteralPath $tempRoot) {
         foreach ($td in @(Get-ChildItem -LiteralPath $tempRoot -Directory -ErrorAction SilentlyContinue)) {
-            if (Test-Path -LiteralPath (Join-Path $td.FullName '.git')) {
+            $probeError = $null
+            $hasGitEntry = Test-Path -LiteralPath (Join-Path $td.FullName '.git') -ErrorAction SilentlyContinue -ErrorVariable probeError
+            if ($probeError) {
+                $tempScanIncomplete = $true
+                $blocked.Add("Could not inspect $($td.FullName): $($probeError[0].Exception.Message)")
+            }
+            if ($hasGitEntry) {
                 $tempGitDirs.Add($td.FullName)
             }
         }
@@ -216,7 +223,7 @@ function Invoke-ReposAudit {
         }
     }
 
-    if ($staleWorktreeCount -eq 0) {
+    if ($staleWorktreeCount -eq 0 -and -not $tempScanIncomplete) {
         $clean.Add("No stale worktrees found across $($repoSummaries.Count) repositories")
     }
 

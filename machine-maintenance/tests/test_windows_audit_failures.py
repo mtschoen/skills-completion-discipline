@@ -177,6 +177,50 @@ def test_repo_roots_default_to_home_only_when_not_supplied(tmp_path: Path) -> No
     assert [item["path"] for item in findings] == [str(worktree)]
 
 
+def test_locked_temp_directory_does_not_abort_repos_section(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    local_app_data = tmp_path / "local"
+    temp_root = local_app_data / "Temp"
+    locked = temp_root / "locked"
+    stray = temp_root / "stray"
+    (locked / ".git").mkdir(parents=True)
+    (stray / ".git").mkdir(parents=True)
+    identity = os.environ["USERNAME"]
+    subprocess.run(
+        ["icacls", str(locked), "/deny", f"{identity}:(OI)(CI)(RD,X,RA)"],
+        check=True,
+        capture_output=True,
+        timeout=PROCESS_TIMEOUT,
+    )
+    try:
+        result = _run_audit(tmp_path / "out", home, local_app_data, sections=("repos",))
+    finally:
+        subprocess.run(
+            ["icacls", str(locked), "/remove:d", identity],
+            check=True,
+            capture_output=True,
+            timeout=PROCESS_TIMEOUT,
+        )
+
+    assert result.returncode == 0, result.stderr
+    raw = json.loads(
+        (tmp_path / "out" / "raw" / "repos.json").read_text(encoding="utf-8-sig")
+    )
+    assert raw["temp_git_dir_count"] == 1
+    report = (tmp_path / "out" / "report.md").read_text(encoding="utf-8-sig")
+    assert f"Could not inspect {locked}" in report
+
+
+def test_locked_temp_directory_does_not_report_clean_scan(tmp_path: Path) -> None:
+    result = _run_section(tmp_path, "windows-repos.ps1", "repos")
+
+    locked = tmp_path / "local" / "Temp" / "locked"
+    assert result["raw"]["temp_git_dir_count"] == 0
+    assert any(f"Could not inspect {locked}" in entry for entry in result["blocked"])
+    assert not any("No stale worktrees found" in entry for entry in result["clean"])
+
+
 HELPER_PROBE = r"""
 Set-StrictMode -Version Latest
 . $env:MM_HELPERS
@@ -359,6 +403,19 @@ function Get-Service {
     return $null
 }
 $result = switch ($env:MM_SECTION) {
+    'repos' {
+        $deniedProbe = Join-Path $env:MM_LOCAL 'Temp/locked/.git'
+        $null = New-Item -ItemType Directory -Path $deniedProbe -Force
+        function Test-Path {
+            [CmdletBinding()]param([string]$LiteralPath)
+            if ($LiteralPath -eq $deniedProbe) {
+                Write-Error 'Access denied' -Category PermissionDenied
+                return $false
+            }
+            Microsoft.PowerShell.Management\Test-Path -LiteralPath $LiteralPath
+        }
+        Invoke-ReposAudit -HomeDir $env:MM_HOME -LocalAppData $env:MM_LOCAL
+    }
     'harness' { Invoke-HarnessAudit -HomeDir $env:MM_HOME }
     'disk' { Invoke-DiskAudit -HomeDir $env:MM_HOME -LocalAppData $env:MM_LOCAL -MaxDepth 1 -IsElevated $true -SkipElevated $false }
     'os' { Invoke-OsAudit -IsElevated $true -SkipElevated $false }
