@@ -1,0 +1,35 @@
+{
+  "name": "wrap",
+  "version": "0.3.0",
+  "description": "Wrap companion for Claude Code: prompts an idle session to resume or wrap before idle compaction, nudges once when context grows large, and says at exit when a session ended without a wrap",
+  "author": {
+    "name": "Matt Schoen"
+  },
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "idleMinutes": {
+      "type": "string",
+      "title": "Idle minutes before wrapping",
+      "description": "Minutes since the last turn before the mod submits the wrap prompt. Idle compaction fires at about 54; the default stays ahead of it.",
+      "default": "50"
+    },
+    "minTokens": {
+      "type": "string",
+      "title": "Minimum context tokens",
+      "description": "Sessions whose context is below this many tokens are left alone; a small session is cheap to re-read cold.",
+      "default": "60000"
+    },
+    "nudgeTokens": {
+      "type": "string",
+      "title": "Context tokens before the wrap nudge",
+      "description": "Once the session's context reaches this many tokens, the next prompt carries one soft note asking the model to wrap in chain mode at a natural stopping point. It fires once per session and never runs the wrap itself.",
+      "default": "250000"
+    },
+    "prompt": {
+      "type": "string",
+      "title": "Prompt to submit",
+      "description": "Submitted as the user's own words once the session is idle long enough. Plain text goes to the model (the default asks it to resume unfinished work, else wrap); a slash command runs as typed.",
+      "default": "Idle check from the wrap mod: this session has sat idle long enough that it is about to be wrapped. First decide whether you were still in the middle of something when the last turn ended: a background command or subagent you were waiting on, a CI run, deploy or other external process you said you would check back on, or a next step you announced and had not started. If so, pick up exactly where you left off and finish it; do not wrap, and do not ask whether to continue. Only if nothing is in progress and nothing is left to do should you run /wrap --fast now. If this session has already been wrapped and nothing has happened since, reply with exactly this one line and stop: Already wrapped; nothing to do."
+    }
+  }
+}

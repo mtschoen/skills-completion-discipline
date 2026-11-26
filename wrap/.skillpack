@@ -2,3 +2,9 @@
 # Without this, the installer never ships the session-end nudge scripts that
 # README's install step tells the user to register.
 hooks/
+
+# The plugin manifest, state contract and hooks module make this skill
+# directory a mod that Claude Code auto-loads from ~/.claude/skills.
+.claude-plugin/
+types/
+tests/

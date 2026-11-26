@@ -1,5 +1,7 @@
 # SessionEnd Reminder Hook
 
+On Claude Code the mod's exit reminder (`references/mod.md`) replaces this script and also reports whether the wrap ran. The script remains for other harnesses and for hosts where the mod's terminal write is not yet verified (Windows).
+
 A decoupled nudge mechanism, separate from the wrap skill itself. Registered as a `SessionEnd` hook (see "Registering the hook" below for the manual-install vs. plugin-install shapes). Runs at session exit, prints at most one line, exits 0.
 
 ## What it does

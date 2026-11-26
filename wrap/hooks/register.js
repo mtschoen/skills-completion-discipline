@@ -1,0 +1,49 @@
+// wrap mod: the idle check, the context nudge and the exit reminder for the
+// wrap skill this directory also holds. Each lives in its own file; this one
+// only says which handler answers which event.
+
+import {
+  onSessionStart,
+  onSessionEnd,
+  onPromptSubmit,
+  onCommandRun,
+  onSkillPrompt,
+  onTurnComplete,
+  onSessionCompact,
+  onSessionModeRender,
+} from './idle.js'
+import { withNudge } from './nudge.js'
+import { latch, whenStarted } from './latch.js'
+import { shouldRemind, printReminder } from './exit-reminder.js'
+
+export function register(on, options) {
+  on('session.start', async ($, e, next) => {
+    await onSessionStart($, e, options)
+    return next(e)
+  })
+
+  on('session.end', async ($, e, next) => {
+    // A start still running would otherwise resume after this end and re-arm
+    if (latch.ready) await whenStarted()
+    const isReminderDue = shouldRemind(e)
+    onSessionEnd()
+    if (isReminderDue) await printReminder($, e)
+    return next(e)
+  }).catch(async ($, e, next) => next(e))
+
+  // Both layers run behind the start gate, which hands events on in the order they came
+  on('prompt.submit', async ($, e, next) => {
+    if (!e.agentId && latch.ready) await whenStarted()
+    return onPromptSubmit($, e, (inner) => withNudge($, inner, next))
+  }).catch(async ($, e, next) => next(e))
+
+  on('command.run', onCommandRun).catch(async ($, e, next) => next(e))
+
+  on('skill.prompt', { skill: 'wrap' }, onSkillPrompt)
+
+  on('turn.complete', onTurnComplete)
+
+  on('session.compact', onSessionCompact).catch(async ($, e, next) => next(e))
+
+  on('ui.render', { component: 'SessionMode' }, onSessionModeRender)
+}

@@ -14,12 +14,12 @@ Use when the user says /wrap, "wrap up", "close out this session", "finish the s
 - User types `/wrap` or says some variant of "wrap up this session", "close out", "let's finish for the day". `/wrap --fast` runs the same procedure non-interactively (no questions, safe actions only) - see "Fast mode" below.
 - User explicitly asks you to update memory / save learnings / commit everything before exit.
 - In Claude Code, the owner requests a fresh-session chain, or the soft 250K wrap nudge has fired and the current ask or plan task reaches a natural stopping point. See "Chain mode" below.
-- In Claude Code, the `idle-wrap` mod runs `/wrap --fast` on the owner's behalf when the session has sat idle near the prompt-cache cliff. That run is the owner's standing ask, configured once; treat it exactly like a typed `/wrap --fast`.
+- In Claude Code, the `wrap` mod's idle check runs `/wrap --fast` on the owner's behalf when the session has sat idle near the prompt-cache cliff. That run is the owner's standing ask, configured once; treat it exactly like a typed `/wrap --fast`.
 
 ## When NOT to use
 
 - User is exiting quickly to restart the session, reboot the machine, or context-switch. Some exits are quick exits; those are not wraps.
-- Neither explicit wrap intent, the chain-mode stopping-point trigger, nor an `idle-wrap` run applies. The separate `SessionEnd` reminder only nudges the user.
+- Neither explicit wrap intent, the chain-mode stopping-point trigger, nor an idle-check run applies. The exit reminder only nudges the user.
 - During an unfinished ask or plan task after the soft 250K nudge. Finish that work before chaining; there is no hard context ceiling.
 
 ## Operating principles
@@ -325,7 +325,8 @@ The three sentinels are distinct on purpose: the "go ahead and close" line is th
 - `references/plan-classification.md` - plan-file classifier + the extract-loose-threads-first safety rule for Phase 3b. Loaded by the per-repo subagent that handles 3b, not by the orchestrator.
 - `references/hygiene-checklist.md` - Phase 3c items with research notes per check. Loaded by the per-repo subagent that handles 3c.
 - `references/finding-schema.md` - the shape of a finding and of the summary's action log (copied from `project-maintenance`, divergence OK). Loaded by both orchestrator and subagents.
-- `references/session-end-reminder.md` - spec for the decoupled `SessionEnd` nudge hook. Wrap does not read or touch the hook's marker file; it is a separate system.
+- `references/mod.md` - the Claude Code mod: idle check, context nudge and exit reminder, with settings.
+- `references/session-end-reminder.md` - spec for the legacy decoupled `SessionEnd` nudge script. Wrap does not read or touch the hook's marker file; it is a separate system.
 
 ## Companion scripts
 

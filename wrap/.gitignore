@@ -14,3 +14,7 @@ Thumbs.db
 # Unanchored so nested project directories are covered too.
 **/.aislop/*
 !**/.aislop/config.yml
+
+# Written by Claude Code when the mod loads from --plugin-dir; per-version, not source.
+.claude-plugin/types/
+tsconfig.json
