@@ -23,6 +23,12 @@ export function nudgeText(tokens) {
   )
 }
 
+// The nudge's reader is the agent, not the owner: it tells the agent to wrap on
+// its own. Engine-queued and meta prompts (a background-task notification, for
+// one) therefore count as carriers on purpose. In an unattended session or a
+// mid-task chain link the owner may never type a prompt, so such a prompt can
+// be the only one that arrives. Do not make this wait for an owner-typed
+// prompt (owner ruling 2026-11-28, issue 81; see AGENTS.md).
 function isNudgeable(e) {
   if (e.agentId || e.command) return false
   if (!latch.isSessionActive || !latch.isInteractive || latch.isDisabled) return false
