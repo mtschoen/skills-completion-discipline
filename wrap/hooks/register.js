@@ -26,8 +26,12 @@ export function register(on, options) {
     // A start still running would otherwise resume after this end and re-arm
     if (latch.ready) await whenStarted()
     const isReminderDue = shouldRemind(e)
+    const wasInteractive = latch.isInteractive
     onSessionEnd()
     if (isReminderDue) await printReminder($, e)
+    // An in-REPL /resume ends the session and raises no session.start for the
+    // resumed conversation, so the mod starts it itself, as a new session
+    if (e.reason === 'resume') await onSessionStart($, { isInteractive: wasInteractive, isResume: true }, options)
     return next(e)
   }).catch(async ($, e, next) => next(e))
 

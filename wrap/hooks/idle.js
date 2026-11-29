@@ -177,8 +177,9 @@ async function tick($) {
 // what a fresh copy of the mod does not know, and arms the idle check. It
 // resets nothing, since this copy's latch already holds the session (a
 // fresh copy starts from the defaults). A start after a session end begins a
-// new session: it resets first and reads the store again. Either way it runs
-// behind the start gate.
+// new session: it resets first, and reads the store unless this is an in-REPL
+// /resume, which clears the ended conversation's stored state instead. Either
+// way it runs behind the start gate.
 export function onSessionStart($, e, options) {
   const previous = latch.ready
   let open = null
@@ -206,7 +207,12 @@ async function startSession($, e, options) {
     await resetForNewSession()
   }
   await readSettings($, options ?? {}, DEFAULT_PROMPT)
-  await restore($)
+  if (e.isResume) {
+    $.ui.status(undefined)
+    await persist($)
+  } else {
+    await restore($)
+  }
   // Armed whether or not the read succeeds: a refused one leaves the deadline pending
   const now = await readClockIfAble($)
   latch.isSessionActive = true
@@ -407,7 +413,8 @@ export async function onSessionCompact($, e, next) {
 // Any session end, a /clear included, stops the idle check and ends an
 // attempt still running; a finished wrap stands. The engine raises no
 // session.start after a /clear, so the mod stays off until the next start,
-// normally the next process. The caller has waited at the start gate.
+// normally the next process. A /resume raises none either, so the caller
+// starts the resumed conversation itself. The caller has waited at the start gate.
 export function onSessionEnd() {
   latch.generation++
   latch.pendingModSubmission = false

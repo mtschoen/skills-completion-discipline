@@ -128,6 +128,43 @@ test('a /clear stops the idle check, the nudge and the exit reminder', async ($,
   expect(processRuns).toEqual([])
 })
 
+// An in-REPL /resume raises session.end with reason resume and no session.start
+// (seen live on Claude Code 2.1.332): the mod re-arms for the resumed conversation,
+// and the ended conversation's wrap, turn count and nudge do not carry over.
+test('a /resume keeps the idle check armed for the resumed conversation and clears the ended conversation outcomes', async ($, on) => {
+  const { clock, ran, contexts, processRuns, statuses, stored } = await start($, on, { tokens: 250000 })
+  await $.prompt.submit({ text: 'work', wait: false })
+  await completeTurn($)
+  expect(contexts[0].length).toBe(1)
+  await clock.advance(FIFTY_MINUTES)
+  expect(ran).toEqual(['/wrap --fast'])
+  await runWrapSkill($)
+  await completeTurn($)
+  expect(statuses[statuses.length - 1]).toMatch(/wrapped while idle/)
+  expect(stored.get('session')).toEqual({
+    isWrapDone: true,
+    turnsCompleted: 2,
+    isNudgeFired: true,
+  })
+  await $.session.end({ reason: 'resume', sessionId: 'abc123', resume: { id: 'abc123' } })
+  expect(statuses[statuses.length - 1]).toBe(undefined)
+  expect(stored.get('session')).toEqual({
+    isWrapDone: false,
+    turnsCompleted: 0,
+    isNudgeFired: false,
+  })
+  await clock.advance(FIFTY_MINUTES - TICK_MS)
+  expect(ran).toEqual(['/wrap --fast'])
+  await clock.advance(TICK_MS)
+  expect(ran).toEqual(['/wrap --fast', '/wrap --fast'])
+  // A prompt in the resumed conversation gets its own nudge
+  await $.prompt.submit({ text: 'resumed work', wait: false })
+  expect(contexts[contexts.length - 1].length).toBe(1)
+  // Leaving a resumed conversation that completed no turns prints no exit reminder
+  await $.session.end({ reason: 'prompt_input_exit', sessionId: 'def456', resume: { id: 'def456' } })
+  expect(processRuns).toEqual([])
+})
+
 test('leaving the session stops the idle check', async ($, on) => {
   const { clock, ran } = await start($, on)
   await $.session.end({ reason: 'prompt_input_exit', sessionId: 'abc123', resume: { id: 'abc123' } })
@@ -439,10 +476,10 @@ test('a second start delivered while the first reads the store runs after it, an
   expect(ran).toEqual([WRAP_COMMAND])
 })
 
-// A session.start after a session.end (the cases use a resume and a logout)
+// A session.start after a session.end (the cases use a clear and a logout; a resume end starts the new session itself)
 // is a new session in the same copy of the mod: the
 // ended session's turns, nudge and wrap do not carry over, and the store is read.
-const NEW_SESSION_ENDS = ['resume', 'logout'] as const
+const NEW_SESSION_ENDS = ['clear', 'logout'] as const
 const EXIT = { reason: 'prompt_input_exit', sessionId: 'abc123', resume: { id: 'abc123' } } as const
 
 async function endedSession($, on, { isNudgeFired }: { isNudgeFired: boolean }) {

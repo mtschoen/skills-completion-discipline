@@ -1277,15 +1277,15 @@ for (const hasOutage of [false, true]) {
 
 // A refused read while a start runs still arms the session: settings fall
 // back to the defaults and the idle deadline waits for the next reading.
-for (const when of ['first start', 'start after a resume end'] as const) {
+for (const when of ['first start', 'start after a session end'] as const) {
   test('a ' + when + ' whose clock read is refused still arms the idle check', async ($, on) => {
     const denied = denyNextClockRead()
     if (when === 'first start') denied.arm()
     const { started, clock, ran } = await start($, on, { tokens: 150000, onClockNow: denied.onClockNow, deferStart: true })
     await started.catch(() => {})
-    if (when === 'start after a resume end') {
+    if (when === 'start after a session end') {
       await clock.advance(TEN_MINUTES)
-      await $.session.end({ reason: 'resume', sessionId: 'abc123', resume: { id: 'abc123' } })
+      await $.session.end({ reason: 'other', sessionId: 'abc123', resume: { id: 'abc123' } })
       denied.arm()
       await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' }).catch(() => {})
     }
@@ -1355,7 +1355,7 @@ for (const via of ['prompt', 'turn', 'new session'] as const) {
       if (via === 'turn') await completeTurn($)
       if (via === 'new session') {
         // The end reads no clock, so the refusal falls on the new start's read
-        await $.session.end({ reason: 'resume', sessionId: 'abc123', resume: { id: 'abc123' } })
+        await $.session.end({ reason: 'other', sessionId: 'abc123', resume: { id: 'abc123' } })
         await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
       }
       if (!isReleasedFirst) {

@@ -68,7 +68,11 @@ done; the owner's next prompt after a wrap clears that.
 The note carries the same sentence and 300K figure as the legacy `wrap_nudge.py`; on an exact half thousand the displayed figure can differ by 1K (250,500 tokens reads 251K here, 250K there).
 
 Any end of the session, a `/clear` included, turns all three behaviours off
-until the next session start. Claude Code raises no session start after a
+until the next session start. The one exception is an in-REPL `/resume`: it ends
+the session with reason `resume` and Claude Code raises no session start for the
+resumed conversation (seen live on Claude Code 2.1.332), so the mod starts a new
+session itself and stays armed, with the idle clock restarted and the ended
+conversation's stored outcomes cleared. Claude Code raises no session start after a
 `/clear`, so the mod stays off until one arrives (a reload of the mod, or the
 next process), as the `idle-wrap` mod did: no idle check, no nudge and no
 exit reminder for the conversation after a `/clear`. A start that does arrive
