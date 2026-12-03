@@ -1,6 +1,6 @@
 # Session chaining
 
-Chain mode runs the normal wrap with Phase 0 branch **w** (wrap with a handoff), then hands off to a fresh Claude Code session. The wrap starts that session itself, in a new terminal window or a tmux session, whenever the automatic-launch gates pass; otherwise it prints a launch command for the owner to paste. Each link has its own session id, name and transcript, resumable with `claude --resume`. The handoff and resume-prompt contract is harness-neutral; this launch procedure is for Claude Code, with codex and opencode adapters under Launch.
+Chain mode runs the normal wrap with Phase 0 branch **w** (wrap with a handoff). The handoff and resume prompt are harness-neutral. Only Claude Code successors support automatic launch and confirmation; Launch also documents owner-started commands for Codex and OpenCode.
 
 ## Triggers and order
 
@@ -49,7 +49,7 @@ Omit the `successor` block for `blocked` and `done`. If an automatic launch or i
 
 On a repeated wrap:
 
-- If the handoff already recorded `launch: owner-started`, it remains pending: reprint the same launch command.
+- If the handoff already recorded `launch: owner-started`, it remains pending: repeat the command or the adapter limit reported under Printed command.
 - If the handoff already recorded `launch: window` or `launch: tmux`, verify liveness before reusing it: match its recorded session id in `claude agents --json`. If it is alive, keep its recorded identity and start no second successor. If it is gone, stopped, or not listed, do not assume it is running: launch again and confirm it (or fall back to printing the launch command with `launch: owner-started`).
 
 Include every required section, writing "None" where empty:
@@ -116,9 +116,14 @@ When an extended budget runs out, the chain pauses again the same way. Never get
 
 ## Successor model
 
-Choose the successor's model on purpose, for the work its first Next steps need. This session's model is not the default. The choice is a judgment call; for example, a link that opens with design, ideation or an ambiguous decision suits the strongest model available (Fable, where the account has it), and a link that executes a written plan or well-defined tasks suits Opus. Weigh quota headroom as well (see the quota gate under Automatic launch).
+Choose the successor's model on purpose, for the work its first Next steps need. This session's model is not the default. Use the host's global model-routing rules: think in capability tiers (strongest, premium, mid), and map the chosen tier to a concrete model id for the successor's harness with the tier table in the rules or memory layer, never from this skill. Each default below is a judgment call:
 
-Record the choice as `successor.model`, pass it as `--model` in every launch form, and say in one Phase 4 line which model the next link runs on and why.
+- A link that opens with design, ideation, an ambiguous decision or a ruling suits the strongest tier on the account.
+- A link that executes a written plan or well-defined tasks may drop a tier from the strongest. Drop further only where the routing rules let that tier orchestrate routine work.
+- Stay on the chain's harness and vendor unless the owner moved the chain, the pool lacks headroom (see the quota gate under Automatic launch), or the routing rules send that tier elsewhere. An owner ruling on the chain's model or harness binds every later link until the owner changes it.
+- Some harnesses offer composite ids that hold the seat and hand turns to smaller models internally (an "orchestrator" model, for example). Follow the routing rules on which tier such an id counts as, and when it matters, check which model actually answered in the transcript's per-turn model field.
+
+Record the choice as `successor.model` (the exact id the successor's harness accepts), pass it as `--model` in every launch form, and say in one Phase 4 line which model and tier the next link runs on and why.
 
 ## Resume prompt
 
@@ -172,11 +177,11 @@ as link <n+2>.
 
 Automatic launch is the rule. After cleanup and before Phase 4's final lines, the wrap starts the successor itself whenever every gate below passes, whether the handoff is attended or unattended, and prints no launch command. Attendance changes how the successor behaves, never how it is started. The successor is always a visible interactive session, never a background one (`claude --bg`). A wrap the owner asked to run without chaining launches nothing.
 
-Check the gates in order. The first one that fails ends the launch step: write the handoff as `launch: owner-started` with that `not_started_reason`, and print the launch command under the line `Not auto-started: <reason>`.
+Check the gates in order. The first one that fails ends the launch step: write the handoff as `launch: owner-started` with that `not_started_reason`, then follow Printed command for the selected harness under `Not auto-started: <reason>`.
 
 1. **Link budget.** `n+1` is no greater than `auto_through` (see Link budget). Reasons: `link budget`, `manual mode`.
-2. **Quota.** Take a fresh reading for the pool the successor's model draws from, using whatever quota surface the host has (a quota command, the status line's rate-limit data, or a limit or extra-usage warning seen in this session). A reading from session start is stale. When the pool is exhausted or the account is spending extra usage, choose another model whose pool has headroom if one suits the work and record the change; otherwise do not launch. Reason: `quota` (add the reset time when known). When no reading is available, launch and say "quota unmeasured" in Phase 4.
-3. **Launcher.** This session can open a new terminal window or a tmux session (see Launcher choice). Reason: `no launcher`.
+2. **Quota.** Take a fresh reading for the pool the successor's model draws from, using whatever quota surface the host has (a quota command, the status line's rate-limit data, or a limit or extra-usage warning seen in this session). A reading from session start is stale. When the pool is exhausted or the account is spending extra usage, choose another model whose pool has headroom if one suits the work and record the change; an owner ruling permits rerouting only within the model or harness it names. If no permitted option has headroom, do not launch. Reason: `quota` (add the reset time when known). When no reading is available, launch and say "quota unmeasured" in Phase 4.
+3. **Launcher.** The selected successor harness must be Claude Code, and this session must be able to open a new terminal window or a tmux session (see Launcher choice). For any other target, skip both the launcher and Claude confirmation. Reason: `no launcher`.
 4. **Confirmed start.** The launched successor is confirmed by its exact successor name, or by a session id this launch independently tied to it (see Confirmation and identity). Reasons: `launch failed`, or `launch denied` when a permission layer refused the launch command. Do not work around a denial.
 
 ### Launcher choice
@@ -212,7 +217,7 @@ Every automatic launch forwards the successor's chosen model and its permission 
 
 ### Printed command
 
-The printed command is what the owner pastes when a gate failed. Print one line, copy-pasteable, to run from this session's working directory:
+Whenever a gate fails, use the command for the **selected successor harness**. For Codex or OpenCode, use the adapter under Other harnesses. If no adapter is documented, keep the handoff pending (`launch: owner-started`, `session_id: null`), name the unsupported harness and give the handoff and resume-prompt paths instead of a command. For Claude Code, print this line to run from this session's working directory:
 
 ```text
 claude -n <chain>-<n+1> --model <model> --permission-mode <successor mode> <quoted resume prompt>
@@ -222,7 +227,9 @@ Fill `<model>` with the successor's chosen model alias or id (see Successor mode
 
 - **POSIX shells (`sh`, `bash`, `zsh`, Git Bash):** wrap `<resume prompt>` in single quotes (`'...'`) and escape each embedded single quote (`'`) as `'\''` (close single quote, escaped single quote, reopen single quote). Single quotes suppress all POSIX shell substitutions, so dollar signs (`$`), command substitutions (`$(...)`), backticks (``` `...` ```), backslashes (`\`), and double quotes (`"`) are preserved literally without expansion or execution, and `'\''` preserves apostrophes in existing paths such as `/home/O'Brien/.claude/handoffs/...`.
 - **PowerShell (`pwsh`, `powershell`):** wrap `<resume prompt>` in single quotes (`'...'`) and escape every character that PowerShell treats as a single-quote delimiter - the ASCII apostrophe (`'`, U+0027) and the typographic single quotes U+2018 (left single quotation mark), U+2019 (right single quotation mark), U+201A (single low-9 quotation mark), and U+201B (single high-reversed-9 quotation mark) - by doubling that character with itself (for example `''` for `'`, and two consecutive U+2019 characters for U+2019). Never use PowerShell double quotes (`"..."`), which are expandable and evaluate `$` variables, `$(...)` subexpressions, and backtick (`` ` ``) escapes. PowerShell single-quoted strings are verbatim literals: `$`, `$HOME`, `$(...)`, backticks, backslashes (`\`), percent signs (`%`), exclamation marks (`!`), and double quotes (`"`) are preserved without evaluation, and doubling every PowerShell single-quote delimiter (`'` and U+2018/U+2019/U+201A/U+201B) preserves ASCII and typographic apostrophes in existing paths such as `C:\Users\O'Brien\.claude\handoffs\...`.
-- **`cmd.exe` (Windows Command Prompt):** wrap `<resume prompt>` in double quotes (`"..."`). Because the fixed template contains no double quotes (`"`) and ends with a period (`.`), never a backslash (`\`), and `cmd.exe` treats single quotes (`'`), dollar signs (`$`), `$(...)`, and backticks (`` ` ``) as literal characters inside `"..."`, ordinary Windows paths - including paths with spaces, backslashes, `$`, `$(...)`, or apostrophes such as `C:\Users\O'Brien\.claude\handoffs\...` - round-trip unchanged with no escaping. Because `cmd.exe` expands `%VAR%` and (under delayed expansion) `!VAR!` inside `"..."` and has no safe interactive inline escape for `"`, `%`, or `!`, if the existing `<absolute handoff path>` contains `"`, `%`, or `!`, do not inline `<resume prompt>` into a `cmd.exe` double-quoted argument: instead use the `.resume-prompt.txt` fallback by printing `claude -n <chain>-<n+1> --model <model> --permission-mode <successor mode>` and instructing the owner to paste the prompt from `~/.claude/handoffs/<same slug>.resume-prompt.txt` (or run the PowerShell single-quoted command in PowerShell).
+- **`cmd.exe` (Windows Command Prompt):** wrap `<resume prompt>` in double quotes (`"..."`). Because the fixed template contains no double quotes (`"`) and ends with a period (`.`), never a backslash (`\`), and `cmd.exe` treats single quotes (`'`), dollar signs (`$`), `$(...)`, and backticks (`` ` ``) as literal characters inside `"..."`, ordinary Windows paths - including paths with spaces, backslashes, `$`, `$(...)`, or apostrophes such as `C:\Users\O'Brien\.claude\handoffs\...` - round-trip unchanged with no escaping. Because `cmd.exe` expands `%VAR%` and (under delayed expansion) `!VAR!` inside `"..."` and has no safe interactive inline escape for `"`, `%`, or `!`, if the existing `<absolute handoff path>` contains `"`, `%`, or `!`, do not inline `<resume prompt>` into a `cmd.exe` double-quoted argument:
+  - For Claude Code, use the `.resume-prompt.txt` fallback by printing `claude -n <chain>-<n+1> --model <model> --permission-mode <successor mode>` and instructing the owner to paste the prompt from `~/.claude/handoffs/<same slug>.resume-prompt.txt` (or run the PowerShell single-quoted command in PowerShell).
+  - For Codex or OpenCode, print the selected harness's quoted-argument command from Other harnesses with `--model` set to `successor.model`. Quote the prompt using the PowerShell rule above and tell the owner to paste the command into PowerShell.
 
 Unless the owner has said which shell they paste into, assume `cmd.exe` on a Windows host and a POSIX shell elsewhere. Print the command in a fenced block under a short lead-in naming the working directory and receiving shell to run it from. Also write the filled prompt to `~/.claude/handoffs/<same slug>.resume-prompt.txt`, beside the handoff, for the owner to paste from if the one-line form is awkward or when `cmd.exe` uses the prompt-file fallback. Record `launch: owner-started` with `session_id: null` and the `not_started_reason` in the handoff header.
 
@@ -262,15 +269,15 @@ Observed on Windows (host chonkers, 2026-10-06): a window opened with `wt.exe -w
 **Other harnesses (codex, opencode).** Neither has a detached interactive launcher, so the successor is a headless re-invocation that receives the resume prompt. Print one line in the same shape as the Claude Code line, with `<quoted resume prompt>` built exactly as above and run from this session's working directory:
 
 ```text
-codex exec <quoted resume prompt>
-codex exec resume <session id> <quoted resume prompt>
-opencode run <quoted resume prompt>
+codex exec --model <successor model> <quoted resume prompt>
+codex exec resume --model <successor model> <session id> <quoted resume prompt>
+opencode run --model <successor model> <quoted resume prompt>
 ```
 
 - `codex exec` starts a fresh successor session. `codex exec resume <session id>` sends the prompt into an existing session instead (`<session id>` is a UUID or thread name); use it only when continuing a specific recorded session rather than starting link n+1 fresh.
 - `opencode run` takes the prompt as its message argument and starts a new session.
-- When the quoted form is awkward, `codex exec -` reads the prompt from stdin from the `.resume-prompt.txt` written above, as `codex exec - < <quoted prompt file>`, with the file path quoted for the receiving shell by the rules above. That `<` redirection is for a POSIX shell or `cmd.exe` only: PowerShell reserves the `<` operator and rejects the line before codex starts, so in PowerShell use the quoted-argument form in the block above rather than stdin.
-- These adapters do not forward a name, a model or a permission mode, and the run is non-interactive, so there is no owner to answer a prompt: record the handoff as `launch: owner-started` with `session_id: null`, and treat the successor as running without an owner at its first permission prompt (set `attendance: unattended` only on the grounds in Attendance).
+- When the quoted form is awkward, `codex exec -` reads the prompt from stdin from the `.resume-prompt.txt` written above, as `codex exec --model <successor model> - < <quoted prompt file>`, with the file path quoted for the receiving shell by the rules above. That `<` redirection is for a POSIX shell or `cmd.exe` only: PowerShell reserves the `<` operator and rejects the line before codex starts, so in PowerShell use the quoted-argument form in the block above rather than stdin.
+- These adapters do not forward a name or a permission mode, and the run is non-interactive, so there is no owner to answer a prompt: record the handoff as `launch: owner-started` with `session_id: null`, and treat the successor as running without an owner at its first permission prompt (set `attendance: unattended` only on the grounds in Attendance).
 - Verified against `codex exec --help`, `codex exec resume --help` and `opencode run --help` on host chonkers (2026-11-06). Other flags exist; this reference names only the forms above.
 
 A printed command leaves nothing running, so Phase 2b has nothing to exclude. A confirmed window or tmux successor is the intended continuation: Phase 2b leaves it running.
@@ -281,7 +288,7 @@ The last lines of Phase 4 say, without ambiguity, whether the successor is alrea
 
 - **Window launch:** the successor's name and "open in a new terminal window". No command of any kind.
 - **tmux launch:** the successor's name and the one attach or switch command. No launch command.
-- **Not started:** the line `Not auto-started: <reason>` and the launch command in a fenced block.
+- **Not started:** the line `Not auto-started: <reason>` and the selected harness's command or, if unavailable, the paths under Printed command.
 
 Then emit the matching chained sentinel verbatim as the last line, with `<n>` the current link number and `<chain>-<n+1>` the successor's session name (for example `settle-and-cure-6`). Both come from the handoff this link just wrote, so a link that re-scoped writes `Link 1` and `<new chain>-2`.
 
@@ -296,6 +303,8 @@ After a confirmed tmux launch:
 After a printed command, whatever the reason (link budget, manual mode, quota, no launcher, a failed or denied launch):
 
 > `That was a chained /wrap. Link <n> is closed; <chain>-<n+1> has NOT been started. Paste the command above to continue.`
+
+If no adapter is documented, end that sentinel at `has NOT been started.` There is no command to paste.
 
 A chained sentinel is emitted only for a `continue` handoff. A wrap that stops (status `blocked` or `done`) has no successor and ends with the completed sentinel, preceded by one line that states the chain's condition: `Chain <chain> is complete at link <n>.` for `done`, or `Chain <chain> is waiting on the owner at link <n>; nothing is running.` for `blocked`.
 
