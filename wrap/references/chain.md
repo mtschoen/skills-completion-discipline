@@ -253,10 +253,7 @@ From the Bash tool:
 tmux new-session -d -s "<chain>-<n+1>" -c "<this session's working directory>" bash "<wrap skill directory>/scripts/launch-chain-successor.sh" "<chain>-<n+1>" <successor model> <successor mode> "<absolute prompt file path>"
 ```
 
-The session is detached, so the owner has to be told how to reach it. Print exactly one command in Phase 4, and no launch command:
-
-- `tmux attach -t <chain>-<n+1>` when this session is not inside tmux.
-- `tmux switch-client -t <chain>-<n+1>` when this session is inside tmux (`TMUX` set), because tmux refuses a nested attach.
+The session is detached, so the owner has to be told how to reach it. Print exactly one command in Phase 4, and no launch command: `tmux attach -t <chain>-<n+1>`. Print the attach form even when this session is inside tmux (`TMUX` set): the owner exits this session first, which ends its tmux session and leaves a plain shell where there is no client to switch, so `switch-client` fails there.
 
 ### Confirmation and identity
 
@@ -287,7 +284,7 @@ A printed command leaves nothing running, so Phase 2b has nothing to exclude. A 
 The last lines of Phase 4 say, without ambiguity, whether the successor is already running or the owner has to start it. Phase 4 carries exactly one of these, immediately before the sentinel, and never two:
 
 - **Window launch:** the successor's name and "open in a new terminal window". No command of any kind.
-- **tmux launch:** the successor's name and the one attach or switch command. No launch command.
+- **tmux launch:** the successor's name and the one tmux attach command. No launch command.
 - **Not started:** the line `Not auto-started: <reason>` and the selected harness's command or, if unavailable, the paths under Printed command.
 
 Then emit the matching chained sentinel verbatim as the last line, with `<n>` the current link number and `<chain>-<n+1>` the successor's session name (for example `settle-and-cure-6`). Both come from the handoff this link just wrote, so a link that re-scoped writes `Link 1` and `<new chain>-2`.

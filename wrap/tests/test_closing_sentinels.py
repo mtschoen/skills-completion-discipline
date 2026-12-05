@@ -201,6 +201,12 @@ def test_chained_sentinel_forms_say_whether_the_successor_is_running():
     assert len(set(CHAINED_SENTINELS)) == len(CHAINED_SENTINELS)
 
 
+@pytest.mark.parametrize("document_text", [SKILL_TEXT, CHAIN_TEXT])
+def test_closing_recipes_never_print_switch_client(document_text: str) -> None:
+    assert "tmux switch-client -t <chain>-<n+1>" not in document_text
+    assert "attach or switch command" not in document_text
+
+
 @pytest.mark.parametrize(
     "expected_substring",
     [
@@ -211,7 +217,7 @@ def test_chained_sentinel_forms_say_whether_the_successor_is_running():
         "This session's model is not the default.",
         "Take a fresh reading for the pool the successor's model draws from",
         "tmux attach -t <chain>-<n+1>",
-        "tmux switch-client -t <chain>-<n+1>",
+        "Print the attach form even when this session is inside tmux",
         "A display alone does not qualify for a window",
         "a new name for the same goal is not a pivot",
     ],
