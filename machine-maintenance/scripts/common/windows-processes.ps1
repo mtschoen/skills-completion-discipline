@@ -108,6 +108,7 @@ function Invoke-ProcessesAudit {
     try {
         foreach ($t in @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.State -ne 'Disabled' -and $_.TaskPath -notlike '\Microsoft\*' })) {
             foreach ($act in @($t.Actions)) {
+                if (-not $act.PSObject.Properties['Execute']) { continue }
                 $exe = [string]$act.Execute
                 if ([string]::IsNullOrWhiteSpace($exe)) { continue }
                 $expandedExe = [Environment]::ExpandEnvironmentVariables($exe.Trim('"'))

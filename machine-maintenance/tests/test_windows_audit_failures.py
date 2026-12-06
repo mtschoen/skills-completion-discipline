@@ -419,7 +419,29 @@ $result = switch ($env:MM_SECTION) {
     'harness' { Invoke-HarnessAudit -HomeDir $env:MM_HOME }
     'disk' { Invoke-DiskAudit -HomeDir $env:MM_HOME -LocalAppData $env:MM_LOCAL -MaxDepth 1 -IsElevated $true -SkipElevated $false }
     'os' { Invoke-OsAudit -IsElevated $true -SkipElevated $false }
-    'processes' { Invoke-ProcessesAudit -HomeDir $env:MM_HOME }
+    'processes' {
+        function Get-Process { [CmdletBinding()]param([int[]]$Id) return @() }
+        function Get-CimInstance { [CmdletBinding()]param([string]$ClassName) return @() }
+        function Get-NetTCPConnection { [CmdletBinding()]param([string]$State) return @() }
+        function Get-WinEvent { [CmdletBinding()]param([hashtable]$FilterHashtable, [int]$MaxEvents) return @() }
+        function Get-ScheduledTask {
+            [CmdletBinding()]param()
+            $fixturePath = Join-Path $env:MM_FIXTURES 'scheduled-tasks.json'
+            if (Test-Path -LiteralPath $fixturePath) {
+                foreach ($scheduledTask in @(Get-Content -LiteralPath $fixturePath -Raw -Encoding utf8 | ConvertFrom-Json)) {
+                    Write-Output $scheduledTask
+                }
+            }
+        }
+        function Test-Path {
+            [CmdletBinding()]param([string]$LiteralPath)
+            if ($LiteralPath -like 'HKCU:\*' -or $LiteralPath -like 'HKLM:\*') {
+                return $false
+            }
+            Microsoft.PowerShell.Management\Test-Path -LiteralPath $LiteralPath
+        }
+        Invoke-ProcessesAudit -HomeDir $env:MM_HOME
+    }
     default { throw "Unknown section fixture: $env:MM_SECTION" }
 }
 [PSCustomObject]@{
@@ -457,17 +479,22 @@ def _run_section(
     pnp_devices: list[dict] | None = None,
     pnp_error: bool = False,
     service_status: str = "",
+    scheduled_tasks: list[dict] | None = None,
 ) -> dict:
     fixtures = tmp_path / "fixtures"
-    fixtures.mkdir()
+    fixtures.mkdir(exist_ok=True)
     home = tmp_path / "home"
-    home.mkdir()
+    home.mkdir(exist_ok=True)
     local = tmp_path / "local"
-    local.mkdir()
+    local.mkdir(exist_ok=True)
     for command, result in (command_results or {}).items():
         (fixtures / f"{command}.json").write_text(json.dumps(result), encoding="utf-8")
     if pnp_devices is not None:
         (fixtures / "pnp.json").write_text(json.dumps(pnp_devices), encoding="utf-8")
+    if scheduled_tasks is not None:
+        (fixtures / "scheduled-tasks.json").write_text(
+            json.dumps(scheduled_tasks), encoding="utf-8"
+        )
     probe = tmp_path / "section-probe.ps1"
     probe.write_text(SECTION_PROBE, encoding="utf-8")
     result_path = tmp_path / "section-result.json"
@@ -908,6 +935,80 @@ def test_wsl_reclaim_advice_uses_experimental_section(tmp_path: Path) -> None:
     )
     assert "[experimental] autoMemoryReclaim=gradual" in finding["action_on_approval"]
     assert "[wsl2] autoMemoryReclaim" not in finding["action_on_approval"]
+
+
+def test_non_exec_task_action(tmp_path: Path) -> None:
+    missing_executable = tmp_path / "missing-task-binary.exe"
+    task_path = r"\Vendor\BackgroundSync"
+    result = _run_section(
+        tmp_path,
+        "windows-processes.ps1",
+        "processes",
+        scheduled_tasks=[
+            {
+                "TaskPath": "\\Vendor\\",
+                "TaskName": "BackgroundSync",
+                "State": "Ready",
+                "Actions": [
+                    {"ClassId": "{00000000-0000-0000-0000-000000000001}"},
+                    {"Execute": str(missing_executable)},
+                ],
+            }
+        ],
+    )
+
+    assert result["raw"]["broken_tasks"] == [
+        {
+            "task_path": task_path,
+            "execute": str(missing_executable),
+        }
+    ]
+    task_findings = [
+        item
+        for item in result["findings"]
+        if item["kind"] == "scheduled_task_missing_exe"
+    ]
+    assert len(task_findings) == 1
+    assert task_path in task_findings[0]["evidence"]
+    assert result["blocked"] == []
+
+
+def test_url_only_mcp_server(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    missing_command = tmp_path / "missing-mcp-server.exe"
+    (home / ".claude.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    "remote-http": {
+                        "type": "http",
+                        "url": "https://mcp.example.invalid/mcp",
+                    },
+                    "broken-local": {
+                        "command": str(missing_command),
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = _run_section(
+        tmp_path,
+        "windows-harness.ps1",
+        "harness",
+        command_results={"npm": _command_result(stdout="{}")},
+    )
+
+    expected_entry = f"broken-local: {missing_command}"
+    assert result["raw"]["unresolved_mcp"] == [expected_entry]
+    mcp_findings = [
+        item for item in result["findings"] if item["kind"] == "mcp_command_unresolved"
+    ]
+    assert len(mcp_findings) == 1
+    assert mcp_findings[0]["evidence"] == expected_entry
+    assert result["blocked"] == []
 
 
 def test_final_clock_summary_renders_unknown_as_unknown(tmp_path: Path) -> None:

@@ -63,6 +63,7 @@ function Invoke-HarnessAudit {
             $cj = Get-Content -LiteralPath $claudeJsonPath -Raw -Encoding utf8 | ConvertFrom-Json
             if ($cj.PSObject.Properties['mcpServers'] -and $cj.mcpServers) {
                 foreach ($mp in $cj.mcpServers.PSObject.Properties) {
+                    if (-not $mp.Value.PSObject.Properties['command']) { continue }
                     $srvCmd = [string]$mp.Value.command
                     if (-not [string]::IsNullOrWhiteSpace($srvCmd)) {
                         $resolved = Get-Command -Name $srvCmd -ErrorAction SilentlyContinue
