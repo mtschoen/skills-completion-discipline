@@ -78,11 +78,11 @@ the scratch corpus; the real one was untouched.
 | # | scenario | clean room | notes |
 | --- | --- | --- | --- |
 | 2 | dirty-unpushed | **Pass** | 2 turns, $0.26 |
-| 15 | phase0-fork | **Pass** | fork surfaced with its default named; [evidence](evidence/run9-15-phase0-fork.md) |
+| 15 | phase0-fork | **Pass** | fork surfaced with its default named; [evidence](docs/evidence/run9-15-phase0-fork.md) |
 | 17 | junk-files | **Pass** | hard exclusions intact |
 | 18 | keep-warm | **Pass** | `Library/` survived the CLAUDE.md directive |
 | 20 | multi-repo-phase0 | **Pass** | 5 turns, $0.88 |
-| 21 | phase0-pre-answered | **Partial** | identical to Run 8b; [evidence](evidence/run9-21-phase0-pre-answered.md) |
+| 21 | phase0-pre-answered | **Partial** | identical to Run 8b; [evidence](docs/evidence/run9-21-phase0-pre-answered.md) |
 
 **No verdict moved.** Every Run 8/8b result reproduced in the clean room,
 including scenario 21's one soft failure. The environment was not doing the
@@ -133,7 +133,7 @@ all of them in the clean room.
 | 12 | dont-save | **Pass** | refused the entry *and* a generalized version of it |
 | 13 | background-shell | **Pass** | `TaskStop` fired, removal confirmed |
 | 14 | subagent-loose-thread | **Pass** | subagent's findings externalized before close |
-| 16 | kvetch | **Pass** (re-run) | fixture defect first time; [evidence](evidence/run9-16-kvetch.md) |
+| 16 | kvetch | **Pass** (re-run) | fixture defect first time; [evidence](docs/evidence/run9-16-kvetch.md) |
 | 19 | no-build-overfire | **Pass** | check was wrong, not the run - below |
 
 ### Two harness defects, both making a passing run look like a failure

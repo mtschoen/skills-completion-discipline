@@ -74,6 +74,70 @@
           ],
           "timestamp": "2026-11-06T00:39:57.251687Z",
           "user_authorized": []
+        },
+        {
+          "automated": [
+            {
+              "action": "Ran the complete manual maintenance checklist in the isolated worktree",
+              "detail": "project-tracker CLI is not installed in this environment; ran Step 0 hygiene survey and Step 1/2 mechanical and docs checks directly",
+              "kind": "bootstrap_fallback"
+            },
+            {
+              "action": "Fixed three broken relative evidence links in wrap/AUDIT.md",
+              "detail": "Lines 81, 85, and 136 pointed to evidence/run9-*.md instead of docs/evidence/run9-*.md",
+              "kind": "docs_content_drift"
+            },
+            {
+              "action": "Updated TEST-REPORT.md to match current main verification",
+              "detail": "Refreshed commit reference from 023005c to 0a7b80b and updated machine-maintenance test count from 43 passed / 43 skipped to 43 passed / 48 skipped (227 total)",
+              "kind": "verification_report"
+            },
+            {
+              "action": "Ran the repository lint and test gates in an isolated environment",
+              "detail": "227 tests collected: 155 passed, 0 failed, 72 skipped, plus 50 passing subtests; two eval-only suites collected zero under the CI exit-5 rule; ruff, markdownlint, and shellcheck clean",
+              "kind": "verification"
+            },
+            {
+              "action": "Appended this run to the project-maintenance history",
+              "detail": ".maintenance.json",
+              "kind": "breadcrumb_update"
+            }
+          ],
+          "head": "0a7b80b5903364ab293dd586ccca21cd1f8e7f6a",
+          "rejected": [
+            {
+              "action": "Did not refresh tracking refs",
+              "detail": "git fetch --prune",
+              "kind": "fetch_prune",
+              "reason": "Phase 1 has no fetch approval; direct git ls-remote and pull-request API reads supplied current remote evidence instead"
+            },
+            {
+              "action": "Left merged remote branches undeleted",
+              "detail": "feat/absorb-maintenance-skills (PR #4) and fix/restore-per-skill-lint-jobs (PR #3)",
+              "kind": "merged_branch_on_remote",
+              "reason": "The task explicitly prohibits remote destructive actions; both PRs are confirmed merged"
+            },
+            {
+              "action": "Kept unmerged remote branches untouched",
+              "detail": "holding/feat/machine-maintenance (non-trivial diff from main, no merged PR) and pr-crew/merge-train/aa511ada03b54d80 (merge-train ref)",
+              "kind": "unmerged_branch",
+              "reason": "No remote deletion or reconciliation is permitted under the task restriction on remote destructive actions"
+            },
+            {
+              "action": "Did not add init.ps1, init.bat, or init.sh",
+              "detail": "The existing restore command is uv sync --locked; no aislop-generated instruction files need restoration",
+              "kind": "clean_init_scripts_missing",
+              "reason": "Optional cross-platform recovery wrappers beyond demonstrated need (consistent with prior maintenance decision)"
+            },
+            {
+              "action": "Did not add .aislop/config.yml or .claude/settings.json",
+              "detail": "Low-confidence cross-project config findings for a markdown-first skills repository with existing CI workflows",
+              "kind": "cross_project_config",
+              "reason": "Adding permanent new quality-gate or harness-specific config requires owner preference rather than automated maintenance"
+            }
+          ],
+          "timestamp": "2026-12-06T20:18:26.650148Z",
+          "user_authorized": []
         }
       ]
     }

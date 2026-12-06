@@ -1,13 +1,13 @@
 # skills-completion-discipline - Test Report
 
-`2026-12-04`
+`2026-12-06`
 
 | Field | Value |
 |-------|-------|
 | **Status** | PASS |
 | **Mode** | best-effort |
-| **Tests** | 222 total (155 passed, 0 failed, 67 skipped), plus 50 passing subtests; 2 eval-only suites collected 0 tests under the CI-allowed exit 5 rule |
-| **Git** | `023005c` plus working-tree attach-only closing recipe repairs |
+| **Tests** | 227 total (155 passed, 0 failed, 72 skipped), plus 50 passing subtests; 2 eval-only suites collected 0 tests under the CI-allowed exit 5 rule |
+| **Git** | `0a7b80b` plus project-maintenance pass (`wrap/AUDIT.md` link fixes, `.maintenance.json`, `TEST-REPORT.md`) |
 | **Coverage** | Not configured or measured; no coverage threshold changed |
 | **Lint** | ruff: 0 findings; markdownlint: 0 findings; shellcheck: 0 findings; 0 new suppressions or documented exceptions |
 | **Isolation** | Temporary HOME, XDG directories, cache, venv and TMPDIR; credentials and injected Git overrides absent; system tools plus isolated venv on PATH |
@@ -16,10 +16,10 @@
 
 | Suite | Passed | Skipped | Subtests passed | Seconds |
 | --- | ---: | ---: | ---: | ---: |
-| project-maintenance | 24 | 0 | 29 | 0.14 |
-| wrap | 71 | 24 | 0 | 0.51 |
-| machine-maintenance | 43 | 43 | 0 | 4.25 |
-| smoke-test | 17 | 0 | 21 | 1.50 |
+| project-maintenance | 24 | 0 | 29 | 0.13 |
+| wrap | 71 | 24 | 0 | 0.47 |
+| machine-maintenance | 43 | 48 | 0 | 2.41 |
+| smoke-test | 17 | 0 | 21 | 0.90 |
 
 ## Commands
 
