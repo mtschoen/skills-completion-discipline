@@ -420,25 +420,49 @@ $result = switch ($env:MM_SECTION) {
     'disk' { Invoke-DiskAudit -HomeDir $env:MM_HOME -LocalAppData $env:MM_LOCAL -MaxDepth 1 -IsElevated $true -SkipElevated $false }
     'os' { Invoke-OsAudit -IsElevated $true -SkipElevated $false }
     'processes' {
+        $probeRoot = [System.IO.Path]::GetFullPath((Split-Path -Parent $env:MM_HOME)).TrimEnd('\') + '\'
+        $userRunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+        $startupFixturePath = Join-Path $env:MM_FIXTURES 'startup-run.json'
+        $hasStartupFixture = Microsoft.PowerShell.Management\Test-Path -LiteralPath $startupFixturePath -PathType Leaf
+        $startupProperties = if ($hasStartupFixture) {
+            Microsoft.PowerShell.Management\Get-Content -LiteralPath $startupFixturePath -Raw -Encoding utf8 | ConvertFrom-Json
+        } else {
+            $null
+        }
         function Get-Process { [CmdletBinding()]param([int[]]$Id) return @() }
         function Get-CimInstance { [CmdletBinding()]param([string]$ClassName) return @() }
-        function Get-NetTCPConnection { [CmdletBinding()]param([string]$State) return @() }
-        function Get-WinEvent { [CmdletBinding()]param([hashtable]$FilterHashtable, [int]$MaxEvents) return @() }
         function Get-ScheduledTask {
             [CmdletBinding()]param()
             $fixturePath = Join-Path $env:MM_FIXTURES 'scheduled-tasks.json'
-            if (Test-Path -LiteralPath $fixturePath) {
-                foreach ($scheduledTask in @(Get-Content -LiteralPath $fixturePath -Raw -Encoding utf8 | ConvertFrom-Json)) {
+            if (Microsoft.PowerShell.Management\Test-Path -LiteralPath $fixturePath -PathType Leaf) {
+                foreach ($scheduledTask in @(Microsoft.PowerShell.Management\Get-Content -LiteralPath $fixturePath -Raw -Encoding utf8 | ConvertFrom-Json)) {
                     Write-Output $scheduledTask
                 }
             }
         }
+        function Get-NetTCPConnection { [CmdletBinding()]param([string]$State) return @() }
+        function Get-WinEvent { [CmdletBinding()]param([hashtable]$FilterHashtable, [int]$MaxEvents) return @() }
+        function Get-ItemProperty {
+            [CmdletBinding()]param([Parameter(Mandatory)][string]$LiteralPath)
+            if ($hasStartupFixture -and $LiteralPath -eq $userRunKey) {
+                return $startupProperties
+            }
+            return $null
+        }
         function Test-Path {
-            [CmdletBinding()]param([string]$LiteralPath)
+            [CmdletBinding()]
+            param(
+                [Parameter(Mandatory)][string]$LiteralPath,
+                [Microsoft.PowerShell.Commands.TestPathType]$PathType = [Microsoft.PowerShell.Commands.TestPathType]::Any
+            )
             if ($LiteralPath -like 'HKCU:\*' -or $LiteralPath -like 'HKLM:\*') {
+                return ($hasStartupFixture -and $LiteralPath -eq $userRunKey)
+            }
+            $candidateFullPath = try { [System.IO.Path]::GetFullPath($LiteralPath) } catch { return $false }
+            if (-not $candidateFullPath.StartsWith($probeRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
                 return $false
             }
-            Microsoft.PowerShell.Management\Test-Path -LiteralPath $LiteralPath
+            Microsoft.PowerShell.Management\Test-Path @PSBoundParameters
         }
         Invoke-ProcessesAudit -HomeDir $env:MM_HOME
     }
@@ -480,6 +504,7 @@ def _run_section(
     pnp_error: bool = False,
     service_status: str = "",
     scheduled_tasks: list[dict] | None = None,
+    startup_run_entries: dict[str, str] | None = None,
 ) -> dict:
     fixtures = tmp_path / "fixtures"
     fixtures.mkdir(exist_ok=True)
@@ -494,6 +519,10 @@ def _run_section(
     if scheduled_tasks is not None:
         (fixtures / "scheduled-tasks.json").write_text(
             json.dumps(scheduled_tasks), encoding="utf-8"
+        )
+    if startup_run_entries is not None:
+        (fixtures / "startup-run.json").write_text(
+            json.dumps(startup_run_entries), encoding="utf-8"
         )
     probe = tmp_path / "section-probe.ps1"
     probe.write_text(SECTION_PROBE, encoding="utf-8")
@@ -1009,6 +1038,103 @@ def test_url_only_mcp_server(tmp_path: Path) -> None:
     assert len(mcp_findings) == 1
     assert mcp_findings[0]["evidence"] == expected_entry
     assert result["blocked"] == []
+
+
+def test_startup_run_commands_with_spaces(tmp_path: Path) -> None:
+    (tmp_path / "Program Files" / "Vendor").mkdir(parents=True)
+    present_executable = tmp_path / "Program Files" / "Vendor Suite" / "Vendor App.exe"
+    present_executable.parent.mkdir(parents=True)
+    present_executable.write_bytes(b"")
+    missing_executable = (
+        tmp_path / "Program Files" / "Vendor Missing" / "Missing App.exe"
+    )
+    dotted_directory = tmp_path / "Program Files" / "Vendor.exe Tools"
+    dotted_directory.mkdir(parents=True)
+    dotted_missing_executable = dotted_directory / "Missing App.exe"
+    quoted_executable = tmp_path / "Program Files" / "Quoted Suite" / "Quoted App.exe"
+    quoted_executable.parent.mkdir(parents=True)
+    quoted_executable.write_bytes(b"")
+
+    present_command = f"{present_executable} --startup"
+    missing_command = f"{missing_executable} --startup"
+    dotted_missing_command = f"{dotted_missing_executable} --startup"
+    quoted_command = f'"{quoted_executable}" --startup'
+    run_key = r"HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+
+    result = _run_section(
+        tmp_path,
+        "windows-processes.ps1",
+        "processes",
+        startup_run_entries={
+            "PresentApp": present_command,
+            "MissingApp": missing_command,
+            "DottedDirectoryMissingApp": dotted_missing_command,
+            "QuotedControl": quoted_command,
+        },
+    )
+
+    assert result["blocked"] == []
+    startup_items = {item["name"]: item for item in result["raw"]["startup_items"]}
+    assert set(startup_items) == {
+        "PresentApp",
+        "MissingApp",
+        "DottedDirectoryMissingApp",
+        "QuotedControl",
+    }
+
+    assert startup_items["PresentApp"] == {
+        "key": run_key,
+        "name": "PresentApp",
+        "command": present_command,
+        "exists": True,
+        "enabled": True,
+    }
+    assert startup_items["QuotedControl"] == {
+        "key": run_key,
+        "name": "QuotedControl",
+        "command": quoted_command,
+        "exists": True,
+        "enabled": True,
+    }
+    assert startup_items["MissingApp"] == {
+        "key": run_key,
+        "name": "MissingApp",
+        "command": missing_command,
+        "exists": False,
+        "enabled": True,
+    }
+    assert startup_items["DottedDirectoryMissingApp"] == {
+        "key": run_key,
+        "name": "DottedDirectoryMissingApp",
+        "command": dotted_missing_command,
+        "exists": False,
+        "enabled": True,
+    }
+
+    missing_findings = [
+        item for item in result["findings"] if item["kind"] == "startup_missing_binary"
+    ]
+    assert len(missing_findings) == 2
+    for entry_name, expected_executable in (
+        ("MissingApp", missing_executable),
+        ("DottedDirectoryMissingApp", dotted_missing_executable),
+    ):
+        finding = next(
+            item for item in missing_findings if f"'{entry_name}'" in item["what"]
+        )
+        assert finding["path"] == run_key
+        assert (
+            finding["evidence"]
+            == f"{entry_name} -> {expected_executable} (unquoted Run command could not be resolved to an existing file)"
+        )
+        assert finding["confidence"] == "low"
+        assert finding["classification"] == "needs-judgment"
+        assert finding["recommendation"] == "needs_human_judgment"
+        expected_advice = (
+            f"Inspect the Run entry '{entry_name}' under '{run_key}' manually"
+        )
+        assert finding["action_on_approval"] == expected_advice
+        assert finding["action"] == expected_advice
 
 
 def test_final_clock_summary_renders_unknown_as_unknown(tmp_path: Path) -> None:

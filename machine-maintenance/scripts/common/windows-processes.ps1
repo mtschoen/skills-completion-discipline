@@ -72,6 +72,7 @@ function Invoke-ProcessesAudit {
         }
     }
 
+    $executableExtensions = @('.exe', '.com', '.bat', '.cmd', '.scr')
     foreach ($rk in @(
         'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run',
         'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run',
@@ -82,13 +83,53 @@ function Invoke-ProcessesAudit {
         foreach ($p in $props.PSObject.Properties) {
             if ($p.Name -like 'PS*') { continue }
             $rawCmd = [string]$p.Value
-            $exePath = $null
-            if ($rawCmd -match '^"([^"]+)"') {
-                $exePath = [Environment]::ExpandEnvironmentVariables($Matches[1])
-            } elseif ($rawCmd -match '^([^\s]+)') {
-                $exePath = [Environment]::ExpandEnvironmentVariables($Matches[1])
+            $trimmedCommand = $rawCmd.Trim()
+            $exists = $true
+            $isQuotedCommand = $false
+            $evidenceTarget = $rawCmd
+            if ($trimmedCommand -match '^"([^"]+)"') {
+                $isQuotedCommand = $true
+                $evidenceTarget = [Environment]::ExpandEnvironmentVariables($Matches[1])
+                $exists = Test-Path -LiteralPath $evidenceTarget -PathType Leaf
+            } elseif (-not [string]::IsNullOrWhiteSpace($trimmedCommand)) {
+                $expandedCommand = [Environment]::ExpandEnvironmentVariables($trimmedCommand)
+                $resolvedCandidate = $null
+                $identifiableExecutable = $null
+                for ($index = 1; $index -le $expandedCommand.Length; $index++) {
+                    $atBoundary = ($index -eq $expandedCommand.Length) -or [char]::IsWhiteSpace($expandedCommand[$index])
+                    if (-not $atBoundary -or [char]::IsWhiteSpace($expandedCommand[$index - 1])) {
+                        continue
+                    }
+                    $candidatePrefix = $expandedCommand.Substring(0, $index)
+                    if (Test-Path -LiteralPath $candidatePrefix -PathType Leaf) {
+                        $resolvedCandidate = $candidatePrefix
+                        break
+                    }
+                    $candidateExtension = [System.IO.Path]::GetExtension($candidatePrefix)
+                    if ($candidateExtension -in $executableExtensions -and -not (Test-Path -LiteralPath $candidatePrefix -PathType Container)) {
+                        if ($null -eq $identifiableExecutable) {
+                            $identifiableExecutable = $candidatePrefix
+                        } else {
+                            $nextSeparatorIndex = $candidatePrefix.IndexOfAny([char[]]@('\', '/'), $identifiableExecutable.Length)
+                            if ($nextSeparatorIndex -gt $identifiableExecutable.Length) {
+                                $directoryTail = $candidatePrefix.Substring($identifiableExecutable.Length, $nextSeparatorIndex - $identifiableExecutable.Length)
+                                $enclosingDirectory = $candidatePrefix.Substring(0, $nextSeparatorIndex)
+                                if (-not [string]::IsNullOrWhiteSpace($directoryTail) -and (Test-Path -LiteralPath $enclosingDirectory -PathType Container)) {
+                                    $identifiableExecutable = $candidatePrefix
+                                }
+                            }
+                        }
+                    }
+                }
+                if ($null -ne $resolvedCandidate) {
+                    $exists = $true
+                } else {
+                    $exists = $false
+                    if ($null -ne $identifiableExecutable) {
+                        $evidenceTarget = $identifiableExecutable
+                    }
+                }
             }
-            $exists = if ($exePath) { Test-Path -LiteralPath $exePath } else { $true }
             $enabled = if ($approvedMap.ContainsKey($p.Name)) { $approvedMap[$p.Name] } else { $true }
             $startupItems.Add([PSCustomObject]@{
                 key     = $rk
@@ -98,7 +139,11 @@ function Invoke-ProcessesAudit {
                 enabled = $enabled
             })
             if (-not $exists) {
-                $findings.Add((New-Finding -Section 'processes' -Kind 'startup_missing_binary' -What "Startup Run entry '$($p.Name)' points to missing executable" -Path $rk -Evidence "$($p.Name) -> $exePath (file does not exist)" -Recommendation 'needs_human_judgment' -Confidence 'high' -Rationale 'Dead startup registration left by an uninstalled application' -ActionOnApproval "Remove-ItemProperty -LiteralPath '$rk' -Name '$($p.Name)'" -Classification 'needs-judgment'))
+                if ($isQuotedCommand) {
+                    $findings.Add((New-Finding -Section 'processes' -Kind 'startup_missing_binary' -What "Startup Run entry '$($p.Name)' points to missing executable" -Path $rk -Evidence "$($p.Name) -> $evidenceTarget (file does not exist)" -Recommendation 'needs_human_judgment' -Confidence 'high' -Rationale 'Dead startup registration left by an uninstalled application' -ActionOnApproval "Remove-ItemProperty -LiteralPath '$rk' -Name '$($p.Name)'" -Classification 'needs-judgment'))
+                } else {
+                    $findings.Add((New-Finding -Section 'processes' -Kind 'startup_missing_binary' -What "Startup Run entry '$($p.Name)' executable could not be verified" -Path $rk -Evidence "$($p.Name) -> $evidenceTarget (unquoted Run command could not be resolved to an existing file)" -Recommendation 'needs_human_judgment' -Confidence 'low' -Rationale 'Unquoted Run command did not resolve to an existing literal file path; verify the executable and arguments before modifying the registration' -ActionOnApproval "Inspect the Run entry '$($p.Name)' under '$rk' manually" -Classification 'needs-judgment'))
+                }
             }
         }
     }
