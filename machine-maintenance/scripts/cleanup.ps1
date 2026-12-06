@@ -211,8 +211,118 @@ foreach ($item in $items) {
                     $stderrStr = 'Worktree is locked; refusing double-force removal'
                     $hadRefusal = $true
                 } else {
+                    $utf8NoBomEncoding = [System.Text.UTF8Encoding]::new($false)
+                    $invokeWithUtf8OutputEncoding = {
+                        param([scriptblock]$ActionScript)
+                        $previousOutputEncoding = [Console]::OutputEncoding
+                        try {
+                            [Console]::OutputEncoding = $utf8NoBomEncoding
+                            return (& $ActionScript)
+                        } finally {
+                            [Console]::OutputEncoding = $previousOutputEncoding
+                        }
+                    }
+                    $commonGitDirectory, $worktreeRoot = & $invokeWithUtf8OutputEncoding {
+                        $paths = @(& git -C $targetPath rev-parse --path-format=absolute --git-common-dir --show-toplevel 2>$null)
+                        if ($LASTEXITCODE -eq 0 -and $paths.Count -eq 2) { $paths }
+                    }
                     $r = Invoke-CommandWithTimeout -FilePath 'git' -ArgumentList @('-C', $targetPath, 'worktree', 'remove', '--force', '--force', $targetPath) -TimeoutSeconds 30
-                    if ($r.exit_code -ne 0) { $outcome = 'failed'; $stderrStr = if ($r.stderr) { $r.stderr } elseif ($r.error) { $r.error } elseif ($r.timed_out) { 'Command timed out' } else { "Command exited with code $($r.exit_code)" } }
+                    if ($r.exit_code -ne 0) {
+                        $outcome = 'failed'
+                        $removalDiagnostic = if ($r.stderr) { $r.stderr } elseif ($r.error) { $r.error } elseif ($r.timed_out) { 'Command timed out' } else { "Command exited with code $($r.exit_code)" }
+                        $normalizeWorktreePath = {
+                            param([string]$RawPath)
+                            if ([string]::IsNullOrWhiteSpace($RawPath)) {
+                                return $null
+                            }
+                            try {
+                                $candidate = $RawPath
+                                if ($candidate.StartsWith('\\?\UNC\', [System.StringComparison]::OrdinalIgnoreCase)) {
+                                    $candidate = '\\' + $candidate.Substring(8)
+                                } elseif ($candidate.StartsWith('\\?\', [System.StringComparison]::Ordinal)) {
+                                    $candidate = $candidate.Substring(4)
+                                }
+                                if (-not [System.IO.Path]::IsPathFullyQualified($candidate)) {
+                                    return $null
+                                }
+                                $fullPath = [System.IO.Path]::GetFullPath($candidate)
+                                $pathRoot = [System.IO.Path]::GetPathRoot($fullPath)
+                                if ($null -ne $pathRoot -and $fullPath.Length -gt $pathRoot.Length) {
+                                    $fullPath = $fullPath.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+                                }
+                                return $fullPath
+                            } catch {
+                                return $null
+                            }
+                        }
+                        $normalizedWorktreeRoot = & $normalizeWorktreePath $worktreeRoot
+                        if ([string]::IsNullOrWhiteSpace($commonGitDirectory) -or -not [System.IO.Path]::IsPathFullyQualified($commonGitDirectory)) {
+                            $stderrStr = "$removalDiagnostic; worktree registration check unavailable (missing common git directory)"
+                        } elseif ($null -eq $normalizedWorktreeRoot) {
+                            $stderrStr = "$removalDiagnostic; worktree registration check unavailable (missing worktree root)"
+                        } else {
+                            try {
+                                $listingResult = & $invokeWithUtf8OutputEncoding {
+                                    Invoke-CommandWithTimeout -FilePath 'git' -ArgumentList @("--git-dir=$commonGitDirectory", 'worktree', 'list', '--porcelain', '-z') -TimeoutSeconds 15
+                                }
+                                if ($listingResult.exit_code -ne 0 -or $listingResult.timed_out -or $listingResult.error) {
+                                    $listingDiagnostic = if ($listingResult.stderr) { $listingResult.stderr } elseif ($listingResult.error) { $listingResult.error } elseif ($listingResult.timed_out) { 'Command timed out' } else { "Command exited with code $($listingResult.exit_code)" }
+                                    $stderrStr = "$removalDiagnostic; worktree registration check failed: $listingDiagnostic"
+                                } elseif ([string]::IsNullOrEmpty($listingResult.stdout) -or -not $listingResult.stdout.EndsWith("`0`0", [System.StringComparison]::Ordinal)) {
+                                    $stderrStr = "$removalDiagnostic; worktree registration check returned uninterpretable porcelain output"
+                                } else {
+                                    $normalizedTargetPath = & $normalizeWorktreePath $targetPath
+                                    $tokens = $listingResult.stdout.Split([char]0)
+                                    $expectWorktreeHeader = $true
+                                    $listingInterpretable = ($null -ne $normalizedTargetPath)
+                                    $targetStillListed = $false
+                                    $recordCount = 0
+                                    for ($tokenIndex = 0; $tokenIndex -lt ($tokens.Length - 1); $tokenIndex++) {
+                                        $token = $tokens[$tokenIndex]
+                                        if ($token.Length -eq 0) {
+                                            if ($expectWorktreeHeader) {
+                                                $listingInterpretable = $false
+                                                break
+                                            }
+                                            $expectWorktreeHeader = $true
+                                            continue
+                                        }
+                                        if ($expectWorktreeHeader) {
+                                            if (-not $token.StartsWith('worktree ', [System.StringComparison]::Ordinal)) {
+                                                $listingInterpretable = $false
+                                                break
+                                            }
+                                            $normalizedRecordPath = & $normalizeWorktreePath $token.Substring(9)
+                                            if ($null -eq $normalizedRecordPath) {
+                                                $listingInterpretable = $false
+                                                break
+                                            }
+                                            $recordCount++
+                                            if ([System.StringComparer]::OrdinalIgnoreCase.Equals($normalizedRecordPath, $normalizedTargetPath) -or
+                                                [System.StringComparer]::OrdinalIgnoreCase.Equals($normalizedRecordPath, $normalizedWorktreeRoot)) {
+                                                $targetStillListed = $true
+                                            }
+                                            $expectWorktreeHeader = $false
+                                        }
+                                    }
+                                    if (-not $listingInterpretable -or -not $expectWorktreeHeader -or $recordCount -eq 0) {
+                                        $stderrStr = "$removalDiagnostic; worktree registration check returned uninterpretable porcelain output"
+                                    } elseif ($targetStillListed) {
+                                        $stderrStr = "$removalDiagnostic; worktree remains registered at $targetPath"
+                                    } else {
+                                        $outcome = 'removed'
+                                        if (Test-Path -LiteralPath $targetPath) {
+                                            $stderrStr = "$removalDiagnostic; worktree deregistered, leftover folder remains at $targetPath"
+                                        } else {
+                                            $stderrStr = "$removalDiagnostic; worktree deregistered"
+                                        }
+                                    }
+                                }
+                            } catch {
+                                $stderrStr = "$removalDiagnostic; worktree registration check failed: $($_.Exception.Message)"
+                            }
+                        }
+                    }
                 }
             }
             'browser_cache_subdir' {
