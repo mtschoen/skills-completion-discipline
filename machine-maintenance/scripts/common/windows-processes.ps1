@@ -152,6 +152,7 @@ function Invoke-ProcessesAudit {
 
     # 3. Non-Microsoft Scheduled Tasks with missing action binaries or failing runs
     $brokenTasks = [System.Collections.Generic.List[object]]::new()
+    $taskInspectionFailed = $false
     try {
         foreach ($t in @(Get-ScheduledTask -ErrorAction Stop | Where-Object { $_.State -ne 'Disabled' -and $_.TaskPath -notlike '\Microsoft\*' })) {
             foreach ($act in @($t.Actions)) {
@@ -165,13 +166,14 @@ function Invoke-ProcessesAudit {
             }
         }
     } catch {
+        $taskInspectionFailed = $true
         $blocked.Add("ScheduledTask inspection failed: $($_.Exception.Message)")
     }
 
     if ($brokenTasks.Count -gt 0) {
         $names = ($brokenTasks | ForEach-Object { $_.task_path }) -join ', '
         $findings.Add((New-Finding -Section 'processes' -Kind 'scheduled_task_missing_exe' -What "$($brokenTasks.Count) enabled scheduled task(s) point to missing executables" -Path '' -Evidence "Missing action binaries: $names" -Recommendation 'needs_human_judgment' -Confidence 'high' -Rationale 'Scheduled tasks referencing deleted binaries fail on every trigger' -ActionOnApproval 'Disable-ScheduledTask for broken non-Microsoft tasks' -Classification 'needs-judgment'))
-    } else {
+    } elseif (-not $taskInspectionFailed) {
         $clean.Add('All enabled non-Microsoft scheduled task binaries exist on disk')
     }
 
@@ -207,7 +209,7 @@ function Invoke-ProcessesAudit {
         orphans            = $orphans
         mcp_instances      = $mcpInstances
         startup_items      = $startupItems
-        broken_tasks       = $brokenTasks
+        broken_tasks       = if ($taskInspectionFailed) { $null } else { ,$brokenTasks }
         wildcard_listeners = $wildcardListeners
         wslconfig_present  = $wslConfigPresent
         app_errors_7d_top  = $appErrorTop

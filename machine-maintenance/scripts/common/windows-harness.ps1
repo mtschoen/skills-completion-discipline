@@ -13,6 +13,7 @@ function Invoke-HarnessAudit {
     $claudeSettingsPath = Join-Path $HomeDir '.claude\settings.json'
     $missingHookPaths = [System.Collections.Generic.List[string]]::new()
     $hooksWithoutTimeout = [System.Collections.Generic.List[string]]::new()
+    $hookSettingsFailed = $false
 
     if (Test-Path -LiteralPath $claudeSettingsPath) {
         try {
@@ -38,19 +39,20 @@ function Invoke-HarnessAudit {
                 }
             }
         } catch {
+            $hookSettingsFailed = $true
             $blocked.Add("Failed to parse ${claudeSettingsPath}: $($_.Exception.Message)")
         }
     }
 
     if ($missingHookPaths.Count -gt 0) {
         $findings.Add((New-Finding -Section 'harness' -Kind 'claude_hook_missing_script' -What "$($missingHookPaths.Count) Claude Code hook command(s) point to missing files" -Path $claudeSettingsPath -Evidence ($missingHookPaths -join '; ') -Recommendation 'needs_human_judgment' -Confidence 'high' -Rationale 'Broken hook paths cause tool or worktree operations to fail' -ActionOnApproval "Fix or remove broken hook entries in $claudeSettingsPath" -Classification 'needs-judgment'))
-    } else {
+    } elseif (-not $hookSettingsFailed) {
         $clean.Add('All referenced script/executable paths in ~/.claude/settings.json hooks exist')
     }
 
     if ($hooksWithoutTimeout.Count -gt 0) {
         $findings.Add((New-Finding -Section 'harness' -Kind 'claude_hook_no_timeout' -What "$($hooksWithoutTimeout.Count) Claude Code hook(s) have no timeout configured" -Path $claudeSettingsPath -Evidence "Missing timeout on $($hooksWithoutTimeout.Count) hook(s)" -Recommendation 'needs_human_judgment' -Confidence 'medium' -Rationale 'Hooks running on every tool call without a timeout can stall sessions indefinitely if a helper hangs' -ActionOnApproval "Add explicit timeout (e.g. 10) to hook entries in $claudeSettingsPath" -Classification 'needs-judgment'))
-    } else {
+    } elseif (-not $hookSettingsFailed) {
         $clean.Add('All Claude Code hooks in ~/.claude/settings.json specify a timeout')
     }
 
@@ -58,10 +60,19 @@ function Invoke-HarnessAudit {
     $claudeJsonPath = Join-Path $HomeDir '.claude.json'
     $staleProjectKeys = [System.Collections.Generic.List[string]]::new()
     $unresolvedMcp = [System.Collections.Generic.List[string]]::new()
+    $claudeJsonFailed = $false
+    $mcpInspectionFailed = $false
+    $projectInspectionFailed = $false
     if (Test-Path -LiteralPath $claudeJsonPath) {
         try {
             $cj = Get-Content -LiteralPath $claudeJsonPath -Raw -Encoding utf8 | ConvertFrom-Json
-            if ($cj.PSObject.Properties['mcpServers'] -and $cj.mcpServers) {
+        } catch {
+            $claudeJsonFailed = $true
+            $blocked.Add("Failed to parse ${claudeJsonPath}: $($_.Exception.Message)")
+        }
+
+        try {
+            if (-not $claudeJsonFailed -and $cj.PSObject.Properties['mcpServers'] -and $cj.mcpServers) {
                 foreach ($mp in $cj.mcpServers.PSObject.Properties) {
                     if (-not $mp.Value.PSObject.Properties['command']) { continue }
                     $srvCmd = [string]$mp.Value.command
@@ -73,7 +84,13 @@ function Invoke-HarnessAudit {
                     }
                 }
             }
-            if ($cj.PSObject.Properties['projects'] -and $cj.projects) {
+        } catch {
+            $mcpInspectionFailed = $true
+            $blocked.Add("MCP command inspection failed in ${claudeJsonPath}: $($_.Exception.Message)")
+        }
+
+        try {
+            if (-not $claudeJsonFailed -and $cj.PSObject.Properties['projects'] -and $cj.projects) {
                 foreach ($projProp in $cj.projects.PSObject.Properties) {
                     $projPath = $projProp.Name
                     if (-not (Test-Path -LiteralPath $projPath)) {
@@ -82,19 +99,20 @@ function Invoke-HarnessAudit {
                 }
             }
         } catch {
-            $blocked.Add("Failed to parse ${claudeJsonPath}: $($_.Exception.Message)")
+            $projectInspectionFailed = $true
+            $blocked.Add("Project key inspection failed in ${claudeJsonPath}: $($_.Exception.Message)")
         }
     }
 
     if ($unresolvedMcp.Count -gt 0) {
         $findings.Add((New-Finding -Section 'harness' -Kind 'mcp_command_unresolved' -What "$($unresolvedMcp.Count) MCP server command(s) in ~/.claude.json do not resolve" -Path $claudeJsonPath -Evidence ($unresolvedMcp -join '; ') -Recommendation 'needs_human_judgment' -Confidence 'high' -Rationale 'Unresolvable MCP commands fail on every session launch' -ActionOnApproval "Fix MCP server command paths in $claudeJsonPath" -Classification 'needs-judgment'))
-    } else {
+    } elseif (-not ($claudeJsonFailed -or $mcpInspectionFailed)) {
         $clean.Add('All top-level MCP server commands in ~/.claude.json resolve')
     }
 
     if ($staleProjectKeys.Count -gt 0) {
         $findings.Add((New-Finding -Section 'harness' -Kind 'claude_json_stale_projects' -What "$($staleProjectKeys.Count) stale project key(s) in ~/.claude.json point to deleted directories" -Path $claudeJsonPath -Evidence ($staleProjectKeys -join '; ') -Recommendation 'needs_human_judgment' -Confidence 'medium' -Rationale 'Deleted worktree and project keys bloat ~/.claude.json' -ActionOnApproval "Back up $claudeJsonPath and remove deleted keys from .projects" -Classification 'needs-judgment'))
-    } else {
+    } elseif (-not ($claudeJsonFailed -or $projectInspectionFailed)) {
         $clean.Add('No stale project keys in ~/.claude.json')
     }
 
@@ -124,6 +142,7 @@ function Invoke-HarnessAudit {
 
     # 4. Retired model IDs (gpt-5.6, terra, or any -fast variant)
     $retiredModelHits = [System.Collections.Generic.List[string]]::new()
+    $modelConfigReadFailed = $false
     $configFiles = @(
         (Join-Path $HomeDir '.config\opencode\opencode.json'),
         (Join-Path $HomeDir '.qwen\settings.json'),
@@ -137,11 +156,14 @@ function Invoke-HarnessAudit {
             if ($text -match '(?i)(gpt-5\.6|terra|[a-z0-9.]+-fast\b)') {
                 $retiredModelHits.Add("${cf}: matches '$($Matches[1])'")
             }
-        } catch {}
+        } catch {
+            $modelConfigReadFailed = $true
+            $blocked.Add("Failed to read ${cf}: $($_.Exception.Message)")
+        }
     }
     if ($retiredModelHits.Count -gt 0) {
         $findings.Add((New-Finding -Section 'harness' -Kind 'harness_retired_model_ids' -What "$($retiredModelHits.Count) harness config file(s) reference retired or -fast model IDs" -Path '' -Evidence ($retiredModelHits -join '; ') -Recommendation 'needs_human_judgment' -Confidence 'high' -Rationale 'gpt-5.6, terra, and -fast model variants are retired by policy; replace with current model tier pins' -ActionOnApproval 'Update model pins in harness configs (use onboard apply model-policy for opencode when idle)' -Classification 'needs-judgment'))
-    } else {
+    } elseif (-not $modelConfigReadFailed) {
         $clean.Add('No retired model IDs (gpt-5.6, terra, -fast) found in harness configs')
     }
 
@@ -208,12 +230,12 @@ function Invoke-HarnessAudit {
     }
 
     $raw = [ordered]@{
-        missing_hook_paths    = $missingHookPaths
-        hooks_without_timeout = $hooksWithoutTimeout
-        unresolved_mcp        = $unresolvedMcp
-        stale_project_keys    = $staleProjectKeys
+        missing_hook_paths    = if ($hookSettingsFailed) { $null } else { ,$missingHookPaths }
+        hooks_without_timeout = if ($hookSettingsFailed) { $null } else { ,$hooksWithoutTimeout }
+        unresolved_mcp        = if ($claudeJsonFailed -or $mcpInspectionFailed) { $null } else { ,$unresolvedMcp }
+        stale_project_keys    = if ($claudeJsonFailed -or $projectInspectionFailed) { $null } else { ,$staleProjectKeys }
         stale_plugin_cache    = $stalePluginCachePaths
-        retired_model_hits    = $retiredModelHits
+        retired_model_hits    = if ($modelConfigReadFailed) { $null } else { ,$retiredModelHits }
         npm_global_outdated   = $npmOutdated
     }
     return [PSCustomObject]@{

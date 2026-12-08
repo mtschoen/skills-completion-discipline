@@ -459,7 +459,10 @@ $result = switch ($env:MM_SECTION) {
         }
         Invoke-ReposAudit -HomeDir $env:MM_HOME -LocalAppData $env:MM_LOCAL
     }
-    'harness' { Invoke-HarnessAudit -HomeDir $env:MM_HOME }
+    'harness' {
+        $ErrorActionPreference = 'Stop'
+        Invoke-HarnessAudit -HomeDir $env:MM_HOME
+    }
     'disk' { Invoke-DiskAudit -HomeDir $env:MM_HOME -LocalAppData $env:MM_LOCAL -MaxDepth 1 -IsElevated $true -SkipElevated $false }
     'os' { Invoke-OsAudit -IsElevated $true -SkipElevated $false }
     'processes' {
@@ -482,6 +485,10 @@ $result = switch ($env:MM_SECTION) {
         }
         function Get-ScheduledTask {
             [CmdletBinding()]param()
+            $errorPath = Join-Path $env:MM_FIXTURES 'scheduled-tasks-error.txt'
+            if (Microsoft.PowerShell.Management\Test-Path -LiteralPath $errorPath -PathType Leaf) {
+                throw (Microsoft.PowerShell.Management\Get-Content -LiteralPath $errorPath -Raw -Encoding utf8)
+            }
             $fixturePath = Join-Path $env:MM_FIXTURES 'scheduled-tasks.json'
             if (Microsoft.PowerShell.Management\Test-Path -LiteralPath $fixturePath -PathType Leaf) {
                 foreach ($scheduledTask in @(Microsoft.PowerShell.Management\Get-Content -LiteralPath $fixturePath -Raw -Encoding utf8 | ConvertFrom-Json)) {
@@ -555,6 +562,7 @@ def _run_section(
     service_status: str = "",
     scheduled_tasks: list[dict] | None = None,
     startup_run_entries: dict[str, str] | None = None,
+    scheduled_task_error: str | None = None,
     denied_probe: Path | None = None,
 ) -> dict:
     fixtures = tmp_path / "fixtures"
@@ -570,6 +578,10 @@ def _run_section(
     if scheduled_tasks is not None:
         (fixtures / "scheduled-tasks.json").write_text(
             json.dumps(scheduled_tasks), encoding="utf-8"
+        )
+    if scheduled_task_error is not None:
+        (fixtures / "scheduled-tasks-error.txt").write_text(
+            scheduled_task_error, encoding="utf-8"
         )
     if startup_run_entries is not None:
         (fixtures / "startup-run.json").write_text(
@@ -1085,6 +1097,152 @@ def test_non_exec_task_action(tmp_path: Path) -> None:
     assert len(task_findings) == 1
     assert task_path in task_findings[0]["evidence"]
     assert result["blocked"] == []
+
+
+def test_scheduled_task_enumeration_failure_is_blocked_not_clean_issue_40(
+    tmp_path: Path,
+) -> None:
+    result = _run_section(
+        tmp_path,
+        "windows-processes.ps1",
+        "processes",
+        scheduled_task_error="synthetic task enumeration failure",
+    )
+
+    assert any("ScheduledTask inspection failed" in b for b in result["blocked"])
+    assert not any("scheduled task binaries" in c for c in result["clean"])
+    assert result["raw"]["broken_tasks"] is None
+
+
+@pytest.mark.parametrize(
+    ("file_name", "clean_fragments", "failed_raw_fields", "successful_raw_fields"),
+    [
+        pytest.param(
+            ".claude/settings.json",
+            ("settings.json hooks exist", "settings.json specify a timeout"),
+            ("missing_hook_paths", "hooks_without_timeout"),
+            ("unresolved_mcp", "stale_project_keys"),
+            id="malformed-hook-settings",
+        ),
+        pytest.param(
+            ".claude.json",
+            ("MCP server commands", "stale project keys"),
+            ("unresolved_mcp", "stale_project_keys"),
+            ("missing_hook_paths", "hooks_without_timeout"),
+            id="malformed-claude-json",
+        ),
+    ],
+)
+def test_malformed_harness_json_is_blocked_not_clean_issue_40(
+    tmp_path: Path,
+    file_name: str,
+    clean_fragments: tuple[str, ...],
+    failed_raw_fields: tuple[str, ...],
+    successful_raw_fields: tuple[str, ...],
+) -> None:
+    home = tmp_path / "home"
+    target = home / file_name
+    target.parent.mkdir(parents=True)
+    target.write_text("{not json", encoding="utf-8")
+
+    result = _run_section(
+        tmp_path,
+        "windows-harness.ps1",
+        "harness",
+        command_results={"npm": _command_result(stdout="{}")},
+    )
+
+    assert any("Failed to parse" in b for b in result["blocked"])
+    for fragment in clean_fragments:
+        assert not any(fragment in c for c in result["clean"])
+    for field in failed_raw_fields:
+        assert result["raw"][field] is None
+    for field in successful_raw_fields:
+        assert result["raw"][field] == []
+    assert any("retired model IDs" in c for c in result["clean"])
+    assert any("npm reported no outdated" in c for c in result["clean"])
+
+
+def test_unreadable_model_config_is_blocked_not_clean_issue_40(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "home"
+    (home / ".config" / "opencode" / "opencode.json").mkdir(parents=True)
+
+    result = _run_section(
+        tmp_path,
+        "windows-harness.ps1",
+        "harness",
+        command_results={"npm": _command_result(stdout="{}")},
+    )
+
+    assert any("opencode.json" in b for b in result["blocked"])
+    assert not any("retired model IDs" in c for c in result["clean"])
+    assert result["raw"]["retired_model_hits"] is None
+    assert any("npm reported no outdated" in c for c in result["clean"])
+
+
+def test_failed_project_inspection_preserves_clean_mcp_issue_40(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".claude.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {"local": {"command": "Get-Item"}},
+                "projects": {str(tmp_path / "project") + "\0": {}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = _run_section(
+        tmp_path,
+        "windows-harness.ps1",
+        "harness",
+        command_results={"npm": _command_result(stdout="{}")},
+    )
+
+    assert result["raw"]["stale_project_keys"] is None
+    assert not any("stale project keys" in item for item in result["clean"])
+    assert result["raw"]["unresolved_mcp"] == []
+    assert any("MCP server commands" in item for item in result["clean"])
+    assert any("Project key inspection failed" in item for item in result["blocked"])
+
+
+def test_failed_mcp_inspection_preserves_stale_project_result_issue_40(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    stale_project = str(tmp_path / "missing-project")
+    (home / ".claude.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {"local": {"command": "bad\0command"}},
+                "projects": {stale_project: {}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = _run_section(
+        tmp_path,
+        "windows-harness.ps1",
+        "harness",
+        command_results={"npm": _command_result(stdout="{}")},
+    )
+
+    mcp_blocked = [b for b in result["blocked"] if "MCP command inspection failed" in b]
+    assert len(mcp_blocked) == 1
+    assert not any("Project key inspection failed" in b for b in result["blocked"])
+    assert not any("MCP server commands" in item for item in result["clean"])
+    assert result["raw"]["unresolved_mcp"] is None
+    assert result["raw"]["stale_project_keys"] == [stale_project]
+    assert any(
+        item["kind"] == "claude_json_stale_projects"
+        and stale_project in item["evidence"]
+        for item in result["findings"]
+    )
 
 
 def test_url_only_mcp_server(tmp_path: Path) -> None:
