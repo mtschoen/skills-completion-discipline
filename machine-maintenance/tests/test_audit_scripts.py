@@ -59,8 +59,18 @@ def _find_bash() -> str:
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell audit test")
-def test_windows_audit_env_and_harness(tmp_path: Path) -> None:
+def test_windows_audit_env_and_harness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     pwsh = _find_pwsh()
+    ambient_bin = tmp_path / "ambient-bin"
+    ambient_bin.mkdir()
+    npm_marker = ambient_bin / "npm-called"
+    (ambient_bin / "npm.cmd").write_text(
+        '@echo off\n> "%~dp0npm-called" echo invoked\necho {}\n', encoding="ascii"
+    )
+    monkeypatch.setenv("PATH", str(ambient_bin), prepend=os.pathsep)
+
     out_dir = tmp_path / "audit-out"
     cmd = [
         pwsh,
@@ -73,9 +83,19 @@ def test_windows_audit_env_and_harness(tmp_path: Path) -> None:
         str(out_dir),
         "-SkipElevated",
     ]
+    # Isolate the npm probe while keeping tools such as git available.
+    (tmp_path / "npm.cmd").write_text("@echo off\necho {}\n", encoding="ascii")
+    audit_env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
     completed = subprocess.run(
-        cmd, capture_output=True, text=True, check=False, timeout=180
+        cmd,
+        cwd=tmp_path,
+        env=audit_env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=180,
     )
+    assert not npm_marker.exists(), "The audit fixture reached npm on the ambient PATH"
     assert completed.returncode == 0, (
         f"audit.ps1 failed: {completed.stderr}\n{completed.stdout}"
     )
@@ -85,9 +105,10 @@ def test_windows_audit_env_and_harness(tmp_path: Path) -> None:
     assert findings_path.is_file(), "findings.json was not created"
     assert report_path.is_file(), "report.md was not created"
     assert (out_dir / "raw" / "env.json").is_file(), "raw/env.json was not created"
-    assert (out_dir / "raw" / "harness.json").is_file(), (
-        "raw/harness.json was not created"
-    )
+    harness_path = out_dir / "raw" / "harness.json"
+    assert harness_path.is_file(), "raw/harness.json was not created"
+    harness = json.loads(harness_path.read_text(encoding="utf-8-sig"))
+    assert harness["npm_global_outdated"] == {}, "Expected the fixture's empty npm map"
 
     findings = json.loads(findings_path.read_text(encoding="utf-8-sig"))
     assert isinstance(findings, list)
