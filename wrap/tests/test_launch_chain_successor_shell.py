@@ -176,6 +176,35 @@ def read_printed_command_template_from_reference() -> str:
     return match.group(1).strip()
 
 
+def test_attended_case_skips_without_jq_issue_114(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shell_executable = find_posix_shell_executable()
+    if not shell_executable:
+        pytest.skip("POSIX shell executable (sh or bash) not found on system")
+
+    binary_directory = tmp_path / "path-without-jq"
+    binary_directory.mkdir()
+    # Keep the pipeline's last stage runnable without bringing jq onto PATH.
+    tail = binary_directory / "tail"
+    tail.write_text(
+        "#!/bin/sh\nlast=\nwhile IFS= read -r line; do last=$line; done\n"
+        'printf "%s\\n" "$last"\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    tail.chmod(0o755)
+    monkeypatch.setattr(
+        f"{__name__}.find_posix_shell_executable", lambda: shell_executable
+    )
+    monkeypatch.setenv("PATH", str(binary_directory))
+
+    with pytest.raises(pytest.skip.Exception, match=r"\bjq\b.*\bnot found\b"):
+        test_printed_command_carries_resolved_successor_permission_mode(
+            "attended", ("default", "acceptEdits", "plan"), "acceptEdits", tmp_path
+        )
+
+
 @pytest.mark.parametrize(
     ("attendance", "transcript_modes", "expected_mode"),
     [
@@ -237,10 +266,19 @@ def test_printed_command_carries_resolved_successor_permission_mode(
     if attendance == "unattended":
         successor_mode = "auto"
     else:
-        query = read_bash_transcript_mode_query_from_reference()
         query_env = os.environ.copy()
         query_env["CLAUDE_CONFIG_DIR"] = claude_config_dir.as_posix()
         query_env["CLAUDE_CODE_SESSION_ID"] = session_id
+        jq_probe = subprocess.run(
+            [shell_executable, "-c", "command -v jq"],
+            env=query_env,
+            capture_output=True,
+            check=False,
+        )
+        if jq_probe.returncode != 0:
+            pytest.skip("jq not found on the POSIX shell PATH for the attended case")
+
+        query = read_bash_transcript_mode_query_from_reference()
         query_result = subprocess.run(
             [shell_executable, "-c", query],
             env=query_env,
