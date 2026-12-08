@@ -1763,3 +1763,119 @@ def test_windows_cleanup_worktree_removal_negative_and_zero_exit_controls_issue_
     assert records[4]["outcome"] == "executed"
     assert records[4]["stderr"] == ""
     assert records[-1]["kind"] == "volume_free_space"
+
+
+CP437_LOCK_DRIVER = r"""
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::GetEncoding(437)
+$global:LASTEXITCODE = 0
+& $env:MM_AUDIT_PS1 -OutputDir $env:MM_AUDIT_OUTPUT_DIR -Sections repos -RepoRoots $env:MM_REPO_ROOT | Out-Null
+$auditCodePage = [Console]::OutputEncoding.CodePage
+$global:LASTEXITCODE = 0
+& $env:MM_CLEANUP_PS1 -Manifest $env:MM_MANIFEST -OutputDir $env:MM_CLEANUP_OUTPUT_DIR -Execute | Out-Null
+$cleanupExitCode = $LASTEXITCODE
+$cleanupCodePage = [Console]::OutputEncoding.CodePage
+@{
+    audit_code_page   = $auditCodePage
+    cleanup_code_page = $cleanupCodePage
+    cleanup_exit_code = $cleanupExitCode
+} | ConvertTo-Json | Set-Content -LiteralPath $env:MM_RESULT_FILE -Encoding utf8
+exit 0
+"""
+
+
+def test_cp437_locked_worktree_with_non_ascii_repository_is_not_removed(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    worktree, _ = _create_merged_worktree(
+        home, workspace, "café repo", worktree_leaf="merged café"
+    )
+    repository = workspace / "café repo"
+    # Approved while still unlocked; the lock is taken afterwards.
+    approved_item, _, _ = _prepare_worktree_manifest_item(home, worktree, repository)
+    _run_git(home, "-C", str(repository), "worktree", "lock", str(worktree))
+
+    audit_output = tmp_path / "audit-out"
+    cleanup_output = tmp_path / "cleanup-out"
+    cleanup_output.mkdir()
+    manifest_file = cleanup_output / "manifest.json"
+    manifest_file.write_text(json.dumps([approved_item]), encoding="utf-8")
+    local_app_data = tmp_path / "local"
+    temp_dir = local_app_data / "Temp"
+    temp_dir.mkdir(parents=True)
+    driver = tmp_path / "cp437-driver.ps1"
+    driver.write_text(CP437_LOCK_DRIVER, encoding="utf-8")
+    result_file = tmp_path / "result.json"
+
+    completed = subprocess.run(
+        [_pwsh(), "-NoProfile", "-File", str(driver)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=PROCESS_TIMEOUT,
+        env={
+            **_git_environment(home),
+            "LOCALAPPDATA": str(local_app_data),
+            "TEMP": str(temp_dir),
+            "TMP": str(temp_dir),
+            "MM_AUDIT_PS1": str(AUDIT_PS1),
+            "MM_CLEANUP_PS1": str(SCRIPTS_DIR / "cleanup.ps1"),
+            "MM_AUDIT_OUTPUT_DIR": str(audit_output),
+            "MM_CLEANUP_OUTPUT_DIR": str(cleanup_output),
+            "MM_MANIFEST": str(manifest_file),
+            "MM_REPO_ROOT": str(workspace),
+            "MM_RESULT_FILE": str(result_file),
+        },
+    )
+    assert completed.returncode == 0, completed.stderr
+    result = json.loads(result_file.read_text(encoding="utf-8-sig"))
+    findings = json.loads(
+        (audit_output / "findings.json").read_text(encoding="utf-8-sig")
+    )
+    worktree_kinds = [
+        item["kind"]
+        for item in findings
+        if str(item.get("path", "")).lower() == str(worktree).lower()
+    ]
+    records = [
+        json.loads(line)
+        for line in (cleanup_output / "cleanup-log.jsonl")
+        .read_text(encoding="utf-8-sig")
+        .splitlines()
+        if line
+    ]
+    porcelain = _run_git(
+        home,
+        "-c",
+        "core.quotepath=false",
+        "-C",
+        str(repository),
+        "worktree",
+        "list",
+        "--porcelain",
+    ).stdout
+
+    # Collect every outcome before asserting so one failure cannot hide another.
+    outcomes = {
+        "audit_code_page": result["audit_code_page"] == 437,
+        "cleanup_code_page": result["cleanup_code_page"] == 437,
+        "audit_flags_lock": worktree_kinds == ["worktree_needs_review"],
+        "cleanup_exit_code": result["cleanup_exit_code"] == 2,
+        "cleanup_refusal": records[0]["outcome"] == "refused"
+        and "Worktree is locked; refusing double-force removal"
+        in str(records[0]["stderr"]),
+        "worktree_still_present": worktree.is_dir()
+        and f"worktree {worktree.as_posix()}" in porcelain.splitlines()
+        and "locked" in porcelain,
+    }
+    assert [name for name, passed in outcomes.items() if not passed] == [], (
+        worktree_kinds,
+        result,
+        records[:1],
+    )

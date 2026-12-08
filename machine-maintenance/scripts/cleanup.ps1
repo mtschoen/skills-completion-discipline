@@ -200,8 +200,7 @@ foreach ($item in $items) {
             'worktree_merged_clean' {
                 $auditedTip = if ($item.PSObject.Properties['tip_sha']) { ([string]$item.tip_sha).Trim() } else { '' }
                 $currentTip = "$(& git -C $targetPath rev-parse HEAD 2>$null)".Trim()
-                $wtGitDir = "$(& git -C $targetPath rev-parse --absolute-git-dir 2>$null)".Trim()
-                $isLocked = (-not [string]::IsNullOrWhiteSpace($wtGitDir)) -and (Test-Path -LiteralPath (Join-Path $wtGitDir 'locked'))
+                $isLocked = Test-WorktreeLocked -WorktreePath $targetPath
                 if ([string]::IsNullOrWhiteSpace($auditedTip) -or $currentTip -ne $auditedTip) {
                     $outcome = 'refused'
                     $stderrStr = 'Worktree tip changed since audit; re-run the audit before removal'

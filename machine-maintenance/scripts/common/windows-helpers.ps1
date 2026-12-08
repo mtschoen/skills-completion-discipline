@@ -11,6 +11,19 @@ function Test-IsAdmin {
     }
 }
 
+function Test-WorktreeLocked {
+    param([Parameter(Mandatory)][string]$WorktreePath)
+    # Git emits UTF-8; decode it as such so a non-ASCII gitdir survives a legacy console code page.
+    $previousOutputEncoding = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+        $gitDirectory = "$(& git -C $WorktreePath rev-parse --absolute-git-dir 2>$null)".Trim()
+    } finally {
+        [Console]::OutputEncoding = $previousOutputEncoding
+    }
+    return (-not [string]::IsNullOrWhiteSpace($gitDirectory)) -and (Test-Path -LiteralPath (Join-Path $gitDirectory 'locked'))
+}
+
 function Format-Bytes {
     param([int64]$Bytes)
     if ($Bytes -ge 1GB) {

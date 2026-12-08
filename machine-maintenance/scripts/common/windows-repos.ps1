@@ -159,8 +159,7 @@ function Invoke-ReposAudit {
             $wtBranch = (& git -C $wtPath rev-parse --abbrev-ref HEAD 2>$null)
             $wtTip = (& git -C $wtPath rev-parse HEAD 2>$null)
             $wtDirty = @(& git -C $wtPath status --porcelain --untracked-files=all --ignore-submodules=none 2>$null).Count
-            $wtGitDir = "$(& git -C $wtPath rev-parse --absolute-git-dir 2>$null)".Trim()
-            $wtLocked = (-not [string]::IsNullOrWhiteSpace($wtGitDir)) -and (Test-Path -LiteralPath (Join-Path $wtGitDir 'locked'))
+            $wtLocked = Test-WorktreeLocked -WorktreePath $wtPath
             $isAncestor = $false
             if ($wtTip) {
                 (& git -C $wtPath merge-base --is-ancestor HEAD origin/main 2>$null)
