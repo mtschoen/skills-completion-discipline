@@ -8,41 +8,88 @@ function Test-SquashMergedTip {
         [Parameter(Mandatory)][string]$ForgeToken,
         [string]$TrustedForgeBaseUrl = ''
     )
-    if ([string]::IsNullOrWhiteSpace($ForgeToken) -or [string]::IsNullOrWhiteSpace($TrustedForgeBaseUrl)) {
-        return $false
-    }
     if ($TrustedForgeBaseUrl -notmatch '^https://[^/]+$') {
-        return $false
+        throw 'A trusted HTTPS forge base URL is required'
     }
-    try {
-        $remoteUrl = (& git -C $RepoPath remote get-url origin 2>$null)
-        if (-not $remoteUrl -or $remoteUrl -notmatch '^(https?://[^/]+)/([^/]+)/([^/.]+?)(\.git)?$') {
-            return $false
+    $remoteUrl = (& git -C $RepoPath remote get-url origin 2>$null)
+    if ($LASTEXITCODE -ne 0 -or $remoteUrl -notmatch '^(?:(?:https?|ssh)://[^/]+/|[^@/:]+@[^/:]+:)(?<owner>[\w.-]+)/(?<repository>[\w.-]+?)(?:\.git)?$') {
+        throw 'Could not derive the forge repository from origin'
+    }
+    $owner = $Matches['owner']
+    $repository = $Matches['repository']
+    if ($owner -in '.', '..' -or $repository -in '.', '..') {
+        throw 'Could not derive the forge repository from origin'
+    }
+
+    $noLazyFetch = @('--no-lazy-fetch')
+    & git @noLazyFetch --version 2>$null | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        # Older Git can verify ordinary clones locally, but can fetch from a promisor.
+        $partialCloneSettings = & git -C $RepoPath config --name-only --get-regexp '^(extensions\.partialclone|remote\..*\.partialclonefilter)$' 2>$null
+        if ($LASTEXITCODE -notin 0, 1) {
+            throw 'Could not inspect Git partial clone configuration'
         }
-        $owner = $Matches[2]
-        $repo = $Matches[3]
-        $baseUrl = $TrustedForgeBaseUrl.TrimEnd('/')
-        $headers = @{ Authorization = "token $ForgeToken" }
-        $apiUrl = "$baseUrl/api/v1/repos/$owner/$repo/pulls?state=closed&limit=50"
-        $prs = Invoke-RestMethod -Uri $apiUrl -Headers $headers -Method Get -TimeoutSec 10 -ErrorAction Stop
+        $promisorSettings = & git -C $RepoPath config --type=bool --get-regexp '^remote\..*\.promisor$' 2>$null
+        if ($LASTEXITCODE -notin 0, 1) {
+            throw 'Could not inspect Git promisor configuration'
+        }
+        if ($partialCloneSettings -or ($promisorSettings -match ' true$')) {
+            throw 'Squash merge verification in a partial clone requires Git with --no-lazy-fetch support'
+        }
+        $noLazyFetch = @()
+    }
+
+    $headers = @{ Authorization = "token $ForgeToken" }
+    $verificationFailure = $null
+    for ($page = 1; ; $page++) {
+        $apiUrl = "$TrustedForgeBaseUrl/api/v1/repos/$owner/$repository/pulls?state=closed&limit=50&page=$page"
+        try {
+            $pullRequests = Invoke-RestMethod -Uri $apiUrl -Headers $headers -Method Get -TimeoutSec 10 -MaximumRedirection 0 -ErrorAction Stop
+        } catch {
+            throw "Could not read closed pull requests (page $page)"
+        }
+        if ($pullRequests -isnot [array]) {
+            throw "Expected a list of closed pull requests (page $page)"
+        }
+        if ($pullRequests.Count -eq 0) { break }
         $mergedHeads = [System.Collections.Generic.List[string]]::new()
-        foreach ($pr in @($prs)) {
-            if ($pr.merged -and $pr.head -and $pr.head.sha) {
-                (& git -C $RepoPath cat-file -e "$($pr.head.sha)^{commit}" 2>$null)
-                if ($LASTEXITCODE -eq 0) {
-                    $mergedHeads.Add([string]$pr.head.sha)
-                }
+        foreach ($pullRequest in $pullRequests) {
+            if (-not $pullRequest.merged) { continue }
+            $headSha = $pullRequest.head.sha
+            $mergeCommitSha = $pullRequest.merge_commit_sha
+            if ($headSha -notmatch '^(?:[0-9a-f]{40}|[0-9a-f]{64})$') {
+                throw "Missing or invalid merged pull request head (page $page)"
+            }
+            if ($mergeCommitSha -notmatch '^(?:[0-9a-f]{40}|[0-9a-f]{64})$') {
+                throw "Missing or invalid pull request merge result (page $page)"
+            }
+            (& git @noLazyFetch -C $RepoPath merge-base --is-ancestor $mergeCommitSha origin/main 2>$null)
+            if ($LASTEXITCODE -eq 1) { continue }
+            if ($LASTEXITCODE -ne 0) {
+                $verificationFailure ??= "Could not verify pull request merge ancestry (page $page)"
+                continue
+            }
+            (& git @noLazyFetch -C $RepoPath cat-file -e "$headSha^{commit}" 2>$null)
+            if ($LASTEXITCODE -eq 0) {
+                $mergedHeads.Add($headSha)
+            } else {
+                $verificationFailure ??= 'Some merged pull request heads are unavailable in local Git history'
             }
         }
-        if ($mergedHeads.Count -eq 0) {
-            return $false
+        if ($mergedHeads.Count -gt 0) {
+            $stdinLines = @($TipSha, '--not', 'origin/main') + $mergedHeads
+            $revCount = ($stdinLines | & git @noLazyFetch -C $RepoPath rev-list --stdin --count 2>$null)
+            if ($LASTEXITCODE -ne 0 -or $revCount -notmatch '^\d+$') {
+                throw 'Could not compare the worktree tip with merged pull request heads'
+            }
+            if ($revCount -eq '0') {
+                return $true
+            }
         }
-        $stdinLines = @($TipSha, '--not', 'origin/main') + $mergedHeads
-        $revCount = ($stdinLines | & git -C $RepoPath rev-list --stdin --count 2>$null)
-        if ($LASTEXITCODE -eq 0 -and ($revCount -as [int]) -eq 0) {
-            return $true
-        }
-    } catch {}
+    }
+    if ($verificationFailure) {
+        throw $verificationFailure
+    }
     return $false
 }
 
@@ -173,8 +220,18 @@ function Invoke-ReposAudit {
                 if ($LASTEXITCODE -eq 0) { $isAncestor = $true }
             }
             $isSquashMerged = $false
-            if (-not $isAncestor -and $wtTip -and -not [string]::IsNullOrWhiteSpace($ForgeToken) -and (Test-Path -LiteralPath $parentRepoPath)) {
-                $isSquashMerged = Test-SquashMergedTip -RepoPath $parentRepoPath -TipSha "$wtTip" -ForgeToken $ForgeToken -TrustedForgeBaseUrl $TrustedForgeBaseUrl
+            $forgeLookupBlocked = $false
+            $forgeLookupRequested = -not [string]::IsNullOrWhiteSpace($ForgeToken)
+            if ($forgeLookupRequested -and -not $isAncestor -and -not $wtLocked -and $wtDirty -eq 0) {
+                try {
+                    if (-not $wtTip -or -not (Test-Path -LiteralPath $parentRepoPath)) {
+                        throw 'Worktree tip or parent repository is unavailable'
+                    }
+                    $isSquashMerged = Test-SquashMergedTip -RepoPath $parentRepoPath -TipSha "$wtTip" -ForgeToken $ForgeToken -TrustedForgeBaseUrl $TrustedForgeBaseUrl
+                } catch {
+                    $forgeLookupBlocked = $true
+                    $blocked.Add("Could not verify squash merge for ${wtPath}: $($_.Exception.Message)")
+                }
             }
 
             $statusClass = if ($wtLocked) {
@@ -183,7 +240,9 @@ function Invoke-ReposAudit {
                 'unmerged-WIP'
             } elseif ($isAncestor -or $isSquashMerged) {
                 'merged-safe-to-remove'
-            } elseif ([string]::IsNullOrWhiteSpace($ForgeToken)) {
+            } elseif ($forgeLookupBlocked) {
+                'blocked'
+            } elseif (-not $forgeLookupRequested) {
                 'unknown'
             } else {
                 'unmerged-WIP'

@@ -1,44 +1,48 @@
 # skills-completion-discipline - Test Report
 
-`2026-12-06`
+`2026-12-08`
 
 | Field | Value |
 |-------|-------|
 | **Status** | PASS |
 | **Mode** | best-effort |
-| **Tests** | 227 total (155 passed, 0 failed, 72 skipped), plus 50 passing subtests; 2 eval-only suites collected 0 tests under the CI-allowed exit 5 rule |
-| **Git** | `0a7b80b` plus project-maintenance pass (`wrap/AUDIT.md` link fixes, `.maintenance.json`, `TEST-REPORT.md`) |
+| **Tests** | Linux CI matrix: 244 total (159 passed, 0 failed, 85 skipped), plus 50 passing subtests; 2 eval-only suites collected 0 tests under the CI-allowed exit 5 rule |
+| **Git** | `d2c4ad5` plus this commit's changes |
 | **Coverage** | Not configured or measured; no coverage threshold changed |
 | **Lint** | ruff: 0 findings; markdownlint: 0 findings; shellcheck: 0 findings; 0 new suppressions or documented exceptions |
-| **Isolation** | Temporary HOME, XDG directories, cache, venv and TMPDIR; credentials and injected Git overrides absent; system tools plus isolated venv on PATH |
+| **Isolation** | Scratch pytest directories; focused Windows cases use isolated Git repositories and synthetic forge responses |
 
 ## Suites
 
 | Suite | Passed | Skipped | Subtests passed | Seconds |
 | --- | ---: | ---: | ---: | ---: |
-| project-maintenance | 24 | 0 | 29 | 0.13 |
-| wrap | 71 | 24 | 0 | 0.47 |
-| machine-maintenance | 43 | 48 | 0 | 2.41 |
-| smoke-test | 17 | 0 | 21 | 0.90 |
+| project-maintenance (Linux) | 24 | 0 | 29 | 0.24 |
+| wrap (Linux) | 75 | 24 | 0 | 12.51 |
+| machine-maintenance (Linux) | 43 | 61 | 0 | 34.91 |
+| smoke-test (Linux) | 17 | 0 | 21 | 2.61 |
+| machine-maintenance (Windows) | 62 | 42 | 0 | 214.99 |
+| Squash-merge regression module (Windows, PowerShell 7.7.0) | 12 | 0 | 0 | 19.91 |
 
 ## Commands
 
 ```bash
-uv sync --locked
-npm exec --yes --package=markdownlint-cli2@0.22.1 -- markdownlint-cli2 "**/*.md" "!**/.llm-harness/**"
+uv sync --locked --offline --python 3.13
+markdownlint-cli2 "**/*.md" "!**/.llm-harness/**"
 git ls-files -z '*.sh' | xargs -0 shellcheck --severity=error
-export RUFF_NO_CACHE=true
-(cd docs-update && ruff check evals/ && ruff format --check evals/)
-(cd docs-update && python -m pytest -q -p no:cacheprovider evals/ --ignore=evals/scenarios; rc=$?; if [ $rc -eq 0 ] || [ $rc -eq 5 ]; then exit 0; fi; exit $rc)
-(cd escalate-over-shortcut && ruff check evals/ && ruff format --check evals/)
-(cd escalate-over-shortcut && python -m pytest -q -p no:cacheprovider evals/ --ignore=evals/scenarios; rc=$?; if [ $rc -eq 0 ] || [ $rc -eq 5 ]; then exit 0; fi; exit $rc)
+export RUFF_NO_CACHE=true PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONDONTWRITEBYTECODE=1
+for skill in docs-update escalate-over-shortcut; do
+  (cd "$skill" && ruff check evals/ && ruff format --check evals/ &&
+   { python -m pytest -q -p no:cacheprovider evals/ --ignore=evals/scenarios --basetemp "$scratch/linux-$skill" || test "$?" -eq 5; })
+done
 (cd project-maintenance && ruff check evals/ tests/ && ruff format --check evals/ tests/)
-(cd project-maintenance && python -m pytest -q -p no:cacheprovider tests/)
+(cd project-maintenance && python -m pytest -q -p no:cacheprovider tests/ --basetemp "$scratch/linux-project")
 (cd wrap && ruff check tests/ && ruff format --check tests/)
-(cd wrap && python -m pytest -q -p no:cacheprovider tests/)
+(cd wrap && python -m pytest -q -p no:cacheprovider tests/ --basetemp "$scratch/linux-wrap")
 (cd machine-maintenance && ruff check tests/ && ruff format --check tests/)
-(cd machine-maintenance && python -m pytest -q -p no:cacheprovider tests/)
+(cd machine-maintenance && python -m pytest -q -p no:cacheprovider tests/ --basetemp "$scratch/linux-machine")
 (cd smoke-test && ruff check evals/ab/ && ruff format --check evals/ab/)
-(cd smoke-test && python -m pytest -q -p no:cacheprovider evals/ab/)
+(cd smoke-test && python -m pytest -q -p no:cacheprovider evals/ab/ --basetemp "$scratch/linux-smoke")
+python -m pytest -q -p no:cacheprovider machine-maintenance/tests --basetemp "$scratch/windows"
+python -m pytest -q -p no:cacheprovider machine-maintenance/tests/test_windows_squash_merge.py --basetemp "$scratch/focused"
 git diff --check
 ```
