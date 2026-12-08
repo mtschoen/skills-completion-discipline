@@ -473,7 +473,13 @@ $result = switch ($env:MM_SECTION) {
             $null
         }
         function Get-Process { [CmdletBinding()]param([int[]]$Id) return @() }
-        function Get-CimInstance { [CmdletBinding()]param([string]$ClassName) return @() }
+        function Get-CimInstance {
+            [CmdletBinding()]param([string]$ClassName)
+            if ($ClassName -eq 'Win32_Process' -and $env:MM_CIM_PROCESS_ERROR -eq '1') {
+                throw 'simulated Win32_Process query failure'
+            }
+            return @()
+        }
         function Get-ScheduledTask {
             [CmdletBinding()]param()
             $fixturePath = Join-Path $env:MM_FIXTURES 'scheduled-tasks.json'
@@ -545,6 +551,7 @@ def _run_section(
     command_results: dict[str, dict] | None = None,
     pnp_devices: list[dict] | None = None,
     pnp_error: bool = False,
+    cim_process_error: bool = False,
     service_status: str = "",
     scheduled_tasks: list[dict] | None = None,
     startup_run_entries: dict[str, str] | None = None,
@@ -587,6 +594,7 @@ def _run_section(
             "MM_LOCAL": str(local),
             "MM_RESULT": str(result_path),
             "MM_PNP_ERROR": "1" if pnp_error else "0",
+            "MM_CIM_PROCESS_ERROR": "1" if cim_process_error else "0",
             "MM_SERVICE_STATUS": service_status,
             "MM_DENIED_PROBE": str(denied_probe) if denied_probe else "",
         },
@@ -1009,6 +1017,38 @@ def test_wsl_reclaim_advice_uses_experimental_section(tmp_path: Path) -> None:
     )
     assert "[experimental] autoMemoryReclaim=gradual" in finding["action_on_approval"]
     assert "[wsl2] autoMemoryReclaim" not in finding["action_on_approval"]
+    assert not any(
+        "Win32_Process CIM query failed" in entry for entry in result["blocked"]
+    )
+    assert "No orphaned test/analyzer/MCP worker processes detected" in result["clean"]
+    assert result["raw"]["orphans"] == []
+    assert result["raw"]["mcp_instances"] == {}
+
+
+def test_win32_process_query_failure_issue_113(tmp_path: Path) -> None:
+    result = _run_section(
+        tmp_path,
+        "windows-processes.ps1",
+        "processes",
+        cim_process_error=True,
+    )
+
+    expected_blocked = (
+        "Win32_Process CIM query failed: simulated Win32_Process query failure"
+    )
+    assert expected_blocked in result["blocked"]
+    assert not any(item["kind"] == "orphan_processes" for item in result["findings"])
+    assert any(item["kind"] == "wslconfig_missing" for item in result["findings"])
+    assert "orphans" in result["raw"]
+    assert "mcp_instances" in result["raw"]
+    failures = []
+    if "No orphaned test/analyzer/MCP worker processes detected" in result["clean"]:
+        failures.append("unexpected clean orphan claim")
+    if result["raw"]["orphans"] is not None:
+        failures.append(f"raw.orphans={result['raw']['orphans']!r}")
+    if result["raw"]["mcp_instances"] is not None:
+        failures.append(f"raw.mcp_instances={result['raw']['mcp_instances']!r}")
+    assert not failures, ", ".join(failures)
 
 
 def test_non_exec_task_action(tmp_path: Path) -> None:

@@ -49,13 +49,15 @@ function Invoke-ProcessesAudit {
             }
         }
     } catch {
+        $orphans = $null
+        $mcpInstances = $null
         $blocked.Add("Win32_Process CIM query failed: $($_.Exception.Message)")
     }
 
-    if ($orphans.Count -gt 0) {
+    if ($null -ne $orphans -and $orphans.Count -gt 0) {
         $pids = ($orphans | ForEach-Object { "$($_.name)($($_.pid))" }) -join ', '
         $findings.Add((New-Finding -Section 'processes' -Kind 'orphan_processes' -What "$($orphans.Count) orphaned background worker/test process(es)" -Path '' -Evidence "Parent PID no longer exists for: $pids" -Recommendation 'needs_human_judgment' -Confidence 'medium' -Rationale 'Orphaned test runners, InspectCode, or MCP workers hold RAM and file locks after parent sessions exit' -ActionOnApproval "Stop-Process -Id $(($orphans | ForEach-Object { $_.pid }) -join ',')" -Classification 'needs-judgment'))
-    } else {
+    } elseif ($null -ne $orphans) {
         $clean.Add('No orphaned test/analyzer/MCP worker processes detected')
     }
 
