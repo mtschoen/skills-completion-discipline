@@ -228,6 +228,41 @@ def test_locked_temp_directory_does_not_report_clean_scan(tmp_path: Path) -> Non
     assert not any("No stale worktrees found" in entry for entry in result["clean"])
 
 
+def test_unreadable_repository_root_child_does_not_abort_repos_section(
+    tmp_path: Path,
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    readable = home / "readable-repo"
+    _run_git(home, "init", "-b", "main", str(readable))
+    _run_git(
+        home,
+        "-C",
+        str(readable),
+        "-c",
+        "user.name=test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "initial",
+    )
+    denied = home / "denied-child"
+    (denied / ".git").mkdir(parents=True)
+    (home / "plain-child").mkdir()
+
+    result = _run_section(
+        tmp_path, "windows-repos.ps1", "repos", denied_probe=denied / ".git"
+    )
+
+    assert result["raw"]["repo_count"] == 1
+    assert [item["path"] for item in result["raw"]["repos"]] == [str(readable)]
+    assert any(f"Could not inspect {denied}" in entry for entry in result["blocked"])
+    assert not any("plain-child" in entry for entry in result["blocked"])
+    assert not any("No stale worktrees found" in entry for entry in result["clean"])
+
+
 HELPER_PROBE = r"""
 Set-StrictMode -Version Latest
 . $env:MM_HELPERS
@@ -383,6 +418,7 @@ def test_helper_returns_timeout_result_for_long_running_shim(tmp_path: Path) -> 
 
 SECTION_PROBE = r"""
 Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
 . (Join-Path $env:MM_COMMON 'windows-helpers.ps1')
 . (Join-Path $env:MM_COMMON $env:MM_MODULE)
 function Invoke-CommandWithTimeout {
@@ -411,7 +447,7 @@ function Get-Service {
 }
 $result = switch ($env:MM_SECTION) {
     'repos' {
-        $deniedProbe = Join-Path $env:MM_LOCAL 'Temp/locked/.git'
+        $deniedProbe = if ($env:MM_DENIED_PROBE) { $env:MM_DENIED_PROBE } else { Join-Path $env:MM_LOCAL 'Temp/locked/.git' }
         $null = New-Item -ItemType Directory -Path $deniedProbe -Force
         function Test-Path {
             [CmdletBinding()]param([string]$LiteralPath)
@@ -512,6 +548,7 @@ def _run_section(
     service_status: str = "",
     scheduled_tasks: list[dict] | None = None,
     startup_run_entries: dict[str, str] | None = None,
+    denied_probe: Path | None = None,
 ) -> dict:
     fixtures = tmp_path / "fixtures"
     fixtures.mkdir(exist_ok=True)
@@ -551,6 +588,7 @@ def _run_section(
             "MM_RESULT": str(result_path),
             "MM_PNP_ERROR": "1" if pnp_error else "0",
             "MM_SERVICE_STATUS": service_status,
+            "MM_DENIED_PROBE": str(denied_probe) if denied_probe else "",
         },
     )
     assert completed.returncode == 0, completed.stderr

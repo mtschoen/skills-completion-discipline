@@ -66,6 +66,7 @@ function Invoke-ReposAudit {
     $worktreeParentPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     $worktreeParents = [System.Collections.Generic.List[object]]::new()
     $repoDirs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    $repoScanIncomplete = $false
     foreach ($root in $RepoRoots) {
         if (-not (Test-Path -LiteralPath $root)) { continue }
         $rootPath = (Get-Item -LiteralPath $root).FullName
@@ -78,7 +79,13 @@ function Invoke-ReposAudit {
                 continue
             }
             $gitEntry = Join-Path $dir.FullName '.git'
-            if (Test-Path -LiteralPath $gitEntry) {
+            $probeError = $null
+            $hasGitEntry = Test-Path -LiteralPath $gitEntry -ErrorAction SilentlyContinue -ErrorVariable probeError
+            if ($probeError) {
+                $repoScanIncomplete = $true
+                $blocked.Add("Could not inspect $($dir.FullName): $($probeError[0].Exception.Message)")
+            }
+            if ($hasGitEntry) {
                 [void]$repoDirs.Add($dir.FullName)
             }
         }
@@ -222,7 +229,7 @@ function Invoke-ReposAudit {
         }
     }
 
-    if ($staleWorktreeCount -eq 0 -and -not $tempScanIncomplete) {
+    if ($staleWorktreeCount -eq 0 -and -not $tempScanIncomplete -and -not $repoScanIncomplete) {
         $clean.Add("No stale worktrees found across $($repoSummaries.Count) repositories")
     }
 
