@@ -154,9 +154,13 @@ PLUGIN_DIR=""
 
 # The clean room itself is shared plumbing, owned by the skills-dev umbrella:
 # every skill needs the same isolation, and each of its traps fails silently
-# rather than loudly. That makes this harness umbrella-only, which is fine -
-# tests/ is dev-only content the installer never ships.
-CLEAN_ROOM_LIB="$REPO_ROOT/../scripts/clean-room.sh"
+# rather than loudly. That makes the clean-room modes umbrella-only. The
+# installer does ship tests/ for wrap (wrap/.skillpack opts in), but it never
+# ships the umbrella's scripts/, so an installed copy cannot reach the helper.
+# In the umbrella's family layout this file sits at
+# <umbrella>/<family>/wrap/tests/, so the umbrella root is two levels above
+# the wrap skill root.
+CLEAN_ROOM_LIB="$REPO_ROOT/../../scripts/clean-room.sh"
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 	if [ "$MODE" != "installed" ]; then
 		[ -f "$CLEAN_ROOM_LIB" ] || {

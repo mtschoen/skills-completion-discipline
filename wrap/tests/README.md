@@ -76,9 +76,10 @@ this way may be the environment talking.
 `-c` runs the same scenarios with the operator stripped out. The room itself is
 built by `scripts/clean-room.sh` in the **skills-dev umbrella**, shared with
 every other skill's harness, so `-c` and `-C` require this repo to be checked
-out as a submodule of skills-dev; the default mode has no such requirement.
-That is deliberate - `tests/` is dev-only content the installer never ships,
-and each trap the library handles fails silently rather than loudly, so one
+out inside the skills-dev umbrella (as `<umbrella>/<family>/wrap`); the default
+mode has no such requirement. That is deliberate - the installer ships wrap's
+`tests/` (`wrap/.skillpack` opts in) but never the umbrella's `scripts/`, so an
+installed copy cannot run `-c` or `-C`, and each trap the library handles fails silently rather than loudly, so one
 audited copy beats a copy per skill.
 
 | lever | what it removes |
