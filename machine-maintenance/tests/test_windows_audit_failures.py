@@ -1956,3 +1956,122 @@ def test_cp437_locked_worktree_with_non_ascii_repository_is_not_removed(
         result,
         records[:1],
     )
+
+
+SQUASH_STDIN_DRIVER = r"""
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$realGit = $env:MM_REAL_GIT
+function Invoke-RestMethod {
+    [CmdletBinding()]
+    param([string]$Uri, [hashtable]$Headers, [string]$Method, [int]$TimeoutSec, [int]$MaximumRedirection)
+    $endpoint = "$($env:MM_TRUSTED_FORGE)/api/v1/repos/schoen/sample/pulls?state=closed&limit=50"
+    switch ($Uri) {
+        "$endpoint&page=1" {
+            return ,@(@{ merged = $true; head = @{ sha = $env:MM_MERGED_SHA }; merge_commit_sha = $env:MM_SQUASH_SHA })
+        }
+        "$endpoint&page=2" { return ,@() }
+        default { throw "Unexpected forge request: $Uri" }
+    }
+}
+function git {
+    $stdin = @($input)
+    if (($args -contains 'rev-list') -and ($args -contains '--stdin')) {
+        if ($stdin | Where-Object { "$_".StartsWith('-') }) {
+            Write-Error 'fatal: options not supported in --stdin mode' -ErrorAction Continue
+            $global:LASTEXITCODE = 128
+            return
+        }
+        $stdin | & $realGit @args
+        return
+    }
+    & $realGit @args
+}
+& $env:MM_AUDIT_PS1 -OutputDir $env:MM_OUTPUT_DIR -Sections repos -RepoRoots $env:MM_REPO_ROOT -ForgeToken 'dummy-token' -TrustedForgeBaseUrl $env:MM_TRUSTED_FORGE | Out-Null
+exit 0
+"""
+
+
+def test_https_squash_match_with_revision_only_stdin(tmp_path: Path) -> None:
+    home, root = tmp_path / "home", tmp_path / "repos"
+    home.mkdir()
+    repo = root / "sample"
+    _run_git(home, "init", "-b", "main", str(repo))
+
+    def git(*args: str) -> str:
+        return _run_git(home, "-C", str(repo), *args).stdout.strip()
+
+    commit = ("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit")
+    git("remote", "add", "origin", "https://origin.invalid/schoen/sample.git")
+    git(*commit, "--allow-empty", "-m", "base")
+    git("checkout", "-b", "feature")
+    (repo / "feat.txt").write_text("feature\n", encoding="utf-8")
+    git("add", "feat.txt")
+    git(*commit, "-m", "feature")
+    merged_tip = git("rev-parse", "HEAD")
+    (repo / "extra.txt").write_text("wip\n", encoding="utf-8")
+    git("add", "extra.txt")
+    git(*commit, "-m", "extra wip")
+    extra_tip = git("rev-parse", "HEAD")
+    git("checkout", "main")
+    (repo / "feat.txt").write_text("feature\n", encoding="utf-8")
+    git("add", "feat.txt")
+    git(*commit, "-m", "squash merge feature")
+    squash_sha = git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    git_bin = shutil.which("git") or "git"
+    ancestor = subprocess.run(
+        [
+            git_bin,
+            "-C",
+            str(repo),
+            "merge-base",
+            "--is-ancestor",
+            merged_tip,
+            "origin/main",
+        ],
+        capture_output=True,
+        check=False,
+        timeout=PROCESS_TIMEOUT,
+        env=_git_environment(home),
+    )
+    assert ancestor.returncode == 1
+
+    wt_parent = root / "sample-worktrees"
+    wt_parent.mkdir()
+    merged_wt, extra_wt = wt_parent / "merged", wt_parent / "extra"
+    git("worktree", "add", "--detach", str(merged_wt), merged_tip)
+    git("worktree", "add", "--detach", str(extra_wt), extra_tip)
+
+    out_dir = tmp_path / "out"
+    driver = tmp_path / "squash-stdin-driver.ps1"
+    driver.write_text(SQUASH_STDIN_DRIVER, encoding="utf-8")
+    completed = subprocess.run(
+        [_pwsh(), "-NoProfile", "-File", str(driver)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=PROCESS_TIMEOUT,
+        env={
+            **_git_environment(home),
+            "LOCALAPPDATA": str(tmp_path / "local"),
+            "MM_AUDIT_PS1": str(AUDIT_PS1),
+            "MM_OUTPUT_DIR": str(out_dir),
+            "MM_REPO_ROOT": str(root),
+            "MM_TRUSTED_FORGE": "https://forge.invalid",
+            "MM_MERGED_SHA": merged_tip,
+            "MM_SQUASH_SHA": squash_sha,
+            "MM_REAL_GIT": git_bin,
+        },
+    )
+    assert completed.returncode == 0, completed.stderr
+    raw = json.loads((out_dir / "raw" / "repos.json").read_text(encoding="utf-8-sig"))
+    summaries = {item["path"]: item for item in raw["worktrees"]}
+    assert summaries[str(merged_wt)]["classification"] == "merged-safe-to-remove"
+    assert summaries[str(extra_wt)]["classification"] == "unmerged-WIP"
+    findings = _merged_worktree_findings(out_dir)
+    assert [(f["path"], f["tip_sha"]) for f in findings] == [
+        (str(merged_wt), merged_tip)
+    ]

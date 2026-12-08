@@ -77,7 +77,7 @@ function Test-SquashMergedTip {
             }
         }
         if ($mergedHeads.Count -gt 0) {
-            $stdinLines = @($TipSha, '--not', 'origin/main') + $mergedHeads
+            $stdinLines = @($TipSha, '^origin/main') + @($mergedHeads | ForEach-Object { "^$_" })
             $revCount = ($stdinLines | & git @noLazyFetch -C $RepoPath rev-list --stdin --count 2>$null)
             if ($LASTEXITCODE -ne 0 -or $revCount -notmatch '^\d+$') {
                 throw 'Could not compare the worktree tip with merged pull request heads'
