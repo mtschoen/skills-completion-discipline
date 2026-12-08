@@ -1946,8 +1946,7 @@ def test_cp437_locked_worktree_with_non_ascii_repository_is_not_removed(
         "audit_flags_lock": worktree_kinds == ["worktree_needs_review"],
         "cleanup_exit_code": result["cleanup_exit_code"] == 2,
         "cleanup_refusal": records[0]["outcome"] == "refused"
-        and "Worktree is locked; refusing double-force removal"
-        in str(records[0]["stderr"]),
+        and "Worktree is locked; refusing removal" in str(records[0]["stderr"]),
         "worktree_still_present": worktree.is_dir()
         and f"worktree {worktree.as_posix()}" in porcelain.splitlines()
         and "locked" in porcelain,

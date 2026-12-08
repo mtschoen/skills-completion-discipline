@@ -207,7 +207,7 @@ foreach ($item in $items) {
                     $hadRefusal = $true
                 } elseif ($isLocked) {
                     $outcome = 'refused'
-                    $stderrStr = 'Worktree is locked; refusing double-force removal'
+                    $stderrStr = 'Worktree is locked; refusing removal'
                     $hadRefusal = $true
                 } else {
                     $utf8NoBomEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -225,10 +225,24 @@ foreach ($item in $items) {
                         $paths = @(& git -C $targetPath rev-parse --path-format=absolute --git-common-dir --show-toplevel 2>$null)
                         if ($LASTEXITCODE -eq 0 -and $paths.Count -eq 2) { $paths }
                     }
-                    $r = Invoke-CommandWithTimeout -FilePath 'git' -ArgumentList @('-C', $targetPath, 'worktree', 'remove', '--force', '--force', $targetPath) -TimeoutSeconds 30
+                    $previousLcAll = $env:LC_ALL
+                    $previousLang = $env:LANG
+                    try {
+                        $env:LC_ALL = 'C'
+                        $env:LANG = 'C'
+                        $r = Invoke-CommandWithTimeout -FilePath 'git' -ArgumentList @('-C', $targetPath, 'worktree', 'remove', '--force', $targetPath) -TimeoutSeconds 30
+                    } finally {
+                        $env:LC_ALL = $previousLcAll
+                        $env:LANG = $previousLang
+                    }
                     if ($r.exit_code -ne 0) {
                         $outcome = 'failed'
                         $removalDiagnostic = if ($r.stderr) { $r.stderr } elseif ($r.error) { $r.error } elseif ($r.timed_out) { 'Command timed out' } else { "Command exited with code $($r.exit_code)" }
+                        if ($r.stderr -match '(?m)^fatal: (?:cannot remove a locked working tree|.+ is a locked working tree)') {
+                            $outcome = 'refused'
+                            $stderrStr = $removalDiagnostic
+                            $hadRefusal = $true
+                        }
                         $normalizeWorktreePath = {
                             param([string]$RawPath)
                             if ([string]::IsNullOrWhiteSpace($RawPath)) {
@@ -255,7 +269,8 @@ foreach ($item in $items) {
                             }
                         }
                         $normalizedWorktreeRoot = & $normalizeWorktreePath $worktreeRoot
-                        if ([string]::IsNullOrWhiteSpace($commonGitDirectory) -or -not [System.IO.Path]::IsPathFullyQualified($commonGitDirectory)) {
+                        if ($outcome -eq 'refused') {
+                        } elseif ([string]::IsNullOrWhiteSpace($commonGitDirectory) -or -not [System.IO.Path]::IsPathFullyQualified($commonGitDirectory)) {
                             $stderrStr = "$removalDiagnostic; worktree registration check unavailable (missing common git directory)"
                         } elseif ($null -eq $normalizedWorktreeRoot) {
                             $stderrStr = "$removalDiagnostic; worktree registration check unavailable (missing worktree root)"
