@@ -78,11 +78,12 @@ function Test-SquashMergedTip {
         }
         if ($mergedHeads.Count -gt 0) {
             $stdinLines = @($TipSha, '^origin/main') + @($mergedHeads | ForEach-Object { "^$_" })
-            $revCount = ($stdinLines | & git @noLazyFetch -C $RepoPath rev-list --stdin --count 2>$null)
-            if ($LASTEXITCODE -ne 0 -or $revCount -notmatch '^\d+$') {
+            # Exactly one count line is proof; an absent or extra line is not.
+            $revCountLines = @($stdinLines | & git @noLazyFetch -C $RepoPath rev-list --stdin --count 2>$null)
+            if ($LASTEXITCODE -ne 0 -or $revCountLines.Count -ne 1 -or "$($revCountLines[0])" -notmatch '^\d+$') {
                 throw 'Could not compare the worktree tip with merged pull request heads'
             }
-            if ($revCount -eq '0') {
+            if ("$($revCountLines[0])" -eq '0') {
                 return $true
             }
         }

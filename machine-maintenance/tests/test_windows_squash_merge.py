@@ -35,6 +35,21 @@ if ($env:MM_LEGACY_GIT -eq '1') {
     }
 }
 
+if ($env:MM_PROOF_COUNT_FAULT) {
+    $nativeGit = (Get-Command git -CommandType Application | Select-Object -First 1).Source
+    function git {
+        if ($args -notcontains '--stdin') {
+            & $nativeGit @args
+        } elseif ($env:MM_PROOF_COUNT_FAULT -eq 'absent') {
+            # Git succeeds, but its count never reaches the caller.
+            $input | & $nativeGit @args | Out-Null
+        } else {
+            $input | & $nativeGit @args
+            '0'
+        }
+    }
+}
+
 function Invoke-RestMethod {
     [CmdletBinding()]
     param([uri]$Uri, [hashtable]$Headers, [string]$Method, [int]$TimeoutSec, [int]$MaximumRedirection)
@@ -65,6 +80,10 @@ function Invoke-RestMethod {
             }
             if ($Uri.Query -match '[?&]page=3(?:&|$)') { return ,@() }
             return ,@(1..50 | ForEach-Object { @{ merged = $false; head = @{ sha = $env:MM_TIP } } })
+        }
+        'unrelated-merge' {
+            if ($Uri.Query -match '[?&]page=2(?:&|$)') { return ,@() }
+            return ,@(@{ merged = $true; head = @{ sha = $env:MM_MERGE_RESULT }; merge_commit_sha = $env:MM_MERGE_RESULT })
         }
         'other-branch' {
             if ($Uri.Query -match '[?&]page=2(?:&|$)') { return ,@() }
@@ -131,6 +150,7 @@ def _run_probe(
     *,
     unfetched_merge: str = "2" * 40,
     legacy_git: bool = False,
+    proof_count_fault: str = "",
 ) -> str:
     home, repository, tip = worktree
     _run_git(home, "-C", str(repository), "remote", "add", "origin", origin)
@@ -155,6 +175,7 @@ def _run_probe(
             "MM_OUTPUT": str(tmp_path / "out"),
             "MM_FORGE_RESPONSE": forge_response,
             "MM_LEGACY_GIT": "1" if legacy_git else "0",
+            "MM_PROOF_COUNT_FAULT": proof_count_fault,
         },
         check=False,
     )
@@ -252,6 +273,42 @@ def test_audit_reports_forge_lookup_outcome(
     report = (output / "report.md").read_text(encoding="utf-8-sig")
     blocked = report.split("## Blocked or skipped", maxsplit=1)[1]
     assert ("[repos]" in blocked) == (classification == "blocked")
+
+
+@pytest.mark.parametrize(
+    ("proof_count_fault", "classification"),
+    [
+        pytest.param("", "unmerged-WIP", id="delivered-count-control"),
+        pytest.param("absent", "blocked", id="absent-count-issue-124"),
+        pytest.param("extra-zero", "blocked", id="extra-count-line-issue-124"),
+    ],
+)
+def test_audit_requires_one_delivered_proof_count(
+    tmp_path: Path,
+    divergent_worktree: tuple[Path, Path, str],
+    proof_count_fault: str,
+    classification: str,
+) -> None:
+    # The only merged head is an ancestor of origin/main, so the tip stays unmerged.
+    _run_probe(
+        tmp_path,
+        divergent_worktree,
+        "https://origin.example/team/project",
+        "unrelated-merge",
+        proof_count_fault=proof_count_fault,
+    )
+    output = tmp_path / "out"
+    raw = json.loads((output / "raw" / "repos.json").read_text(encoding="utf-8-sig"))
+    findings = json.loads((output / "findings.json").read_text(encoding="utf-8-sig"))
+    assert (
+        [row["classification"] for row in raw["worktrees"]],
+        [item["kind"] for item in findings if item["kind"] == "worktree_merged_clean"],
+    ) == ([classification], [])
+    report = (output / "report.md").read_text(encoding="utf-8-sig")
+    blocked = report.split("## Blocked or skipped", maxsplit=1)[1]
+    assert ("Could not compare the worktree tip" in blocked) == (
+        classification == "blocked"
+    )
 
 
 @pytest.mark.parametrize(
