@@ -34,6 +34,9 @@ jobs:
         if: steps.baked.outputs.python != 'true'
         with:
           python-version: '3.13'
+      - name: Install uv (GitHub-hosted runners only)
+        if: github.server_url == 'https://github.com'
+        run: bash ci/github-hosted-setup.sh
       - name: Install pinned ruff and test tools from uv.lock
         shell: bash
         run: |
