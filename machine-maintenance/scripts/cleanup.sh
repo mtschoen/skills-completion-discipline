@@ -234,12 +234,20 @@ for item in items:
                 outcome, stderr_str = "refused", "Worktree tip changed since audit; re-run the audit before removal"
                 had_refusal = True
             elif worktree_locked(target_path):
-                outcome, stderr_str = "refused", "Worktree is locked; refusing double-force removal"
+                outcome, stderr_str = "refused", "Worktree is locked; refusing removal"
                 had_refusal = True
             else:
-                r = subprocess.run(["git", "-C", target_path, "worktree", "remove", "--force", "--force", target_path], capture_output=True, text=True, timeout=30)
+                # One --force keeps Git's own lock check for a lock taken after the precheck.
+                git_env = {**os.environ, "LC_ALL": "C", "LANG": "C"}
+                r = subprocess.run(["git", "-C", target_path, "worktree", "remove", "--force", target_path], capture_output=True, text=True, timeout=30, env=git_env)
                 if r.returncode != 0:
                     outcome, stderr_str = "failed", r.stderr.strip()
+                    if any(
+                        line.startswith("fatal: cannot remove a locked working tree")
+                        for line in r.stderr.splitlines()
+                    ):
+                        outcome = "refused"
+                        had_refusal = True
         elif kind == "temp_file":
             p = Path(target_path)
             if p.is_symlink() or p.is_file():

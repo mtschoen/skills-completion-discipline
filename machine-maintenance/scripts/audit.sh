@@ -347,9 +347,9 @@ run_repos_audit() {
                     elif [[ "${dirty:-0}" -eq 0 ]] && git -C "$wt" merge-base --is-ancestor HEAD origin/main 2>/dev/null; then
                         add_finding "repos" "worktree_merged_clean" "Merged clean worktree $(basename "$wt")" "$wt" \
                             "Clean tree and ancestor of origin/main at tip $wt_tip" "delete" "high" \
-                            "Use double --force in case of submodules" \
-                            "git worktree remove --force --force \"$wt\"" "safe-mechanical" "0" "worktree_clean" \
-                            "git worktree remove --force --force \"$wt\"" "$wt_tip"
+                            "Single --force keeps Git's lock check if the worktree is locked after this audit" \
+                            "git worktree remove --force \"$wt\"" "safe-mechanical" "0" "worktree_clean" \
+                            "git worktree remove --force \"$wt\"" "$wt_tip"
                     else
                         add_finding "repos" "worktree_needs_review" "Worktree $(basename "$wt") (dirty=$dirty)" "$wt" \
                             "dirty=$dirty, forge_token_set=$([[ -n "$FORGE_TOKEN" ]] && echo yes || echo no)" "needs_human_judgment" "medium" \

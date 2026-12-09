@@ -6,6 +6,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from test_windows_audit_failures import (
+    AUDIT_PS1,
+    _create_merged_worktree,
+    _merged_worktree_findings,
+    _pwsh,
+)
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
 PROCESS_TIMEOUT = 180
@@ -183,3 +189,75 @@ def test_git_enforces_worktree_lock_taken_after_precheck(tmp_path: Path) -> None
             _run_git(
                 home, "-C", str(repository), "worktree", "unlock", str(locked_worktree)
             )
+
+
+WINDOWS_AUDIT_DRIVER = r"""
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+& $env:MM_AUDIT_PS1 -OutputDir $env:MM_OUTPUT_DIR -Sections repos -RepoRoots $env:MM_REPO_ROOT | Out-Null
+exit 0
+"""
+
+
+def test_audit_command_keeps_worktree_lock_taken_after_audit(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    root = tmp_path / "repos"
+    worktree, _ = _create_merged_worktree(home, root, "project")
+    repository = root / "project"
+    output_dir = tmp_path / "audit"
+    driver = tmp_path / "audit-driver.ps1"
+    driver.write_text(WINDOWS_AUDIT_DRIVER, encoding="utf-8")
+    audit = subprocess.run(
+        [_pwsh(), "-NoProfile", "-File", str(driver)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+        timeout=PROCESS_TIMEOUT,
+        env={
+            **_git_environment(home),
+            "LOCALAPPDATA": str(tmp_path / "local"),
+            "MM_AUDIT_PS1": str(AUDIT_PS1),
+            "MM_OUTPUT_DIR": str(output_dir),
+            "MM_REPO_ROOT": str(root),
+        },
+    )
+    assert audit.returncode == 0, audit.stderr
+    findings = _merged_worktree_findings(output_dir)
+    assert [item["path"] for item in findings] == [str(worktree)]
+    command = findings[0]["action"]
+
+    def follow_generated_command() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [_pwsh(), "-NoProfile", "-Command", command],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+            timeout=PROCESS_TIMEOUT,
+            env={**_git_environment(home), "LC_ALL": "C", "LANG": "C"},
+        )
+
+    _run_git(home, "-C", str(repository), "worktree", "lock", str(worktree))
+    locked = follow_generated_command()
+    locked_porcelain = _run_git(
+        home, "-C", str(repository), "worktree", "list", "--porcelain"
+    ).stdout.splitlines()
+    kept_lock = worktree.is_dir() and f"worktree {worktree.as_posix()}" in (
+        locked_porcelain
+    )
+    if kept_lock:
+        _run_git(home, "-C", str(repository), "worktree", "unlock", str(worktree))
+    unlocked = follow_generated_command()
+
+    outcomes = {
+        "locked_refused": "locked working tree" in locked.stderr,
+        "locked_kept": kept_lock,
+        "unlocked_removed": unlocked.returncode == 0 and not worktree.exists(),
+    }
+    assert [name for name, passed in outcomes.items() if not passed] == [], (
+        command,
+        locked.stderr,
+        unlocked.stderr,
+    )
