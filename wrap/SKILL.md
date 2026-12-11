@@ -248,6 +248,7 @@ The summary covers:
 - **Memory offload totals:** how many entries written, to which destinations (grouped by memory type).
 - **Session-wide cleanup:** the Phase 2b sweep line `Sweep: <stopped>/<spawned> ids stopped, <already gone> already gone, roster empty`, then one line per stopped item. The line is required whenever the session spawned anything; omit the bullet only when the final reconciled session-wide spawn roster is empty.
 - **Rejected or flagged:** anything the agent surfaced that the user declined, and anything explicitly flagged as needing human judgment.
+- **Goal coverage (wide sessions only):** when the owner asked for a wide or single-orchestrator session, a few lines from the coverage table: goals that got lanes this session, goals that did not, and the reason or owner item for each.
 - **Leftovers:** per-repo, what is still dirty, unpushed, or in-progress after the wrap. Naming each explicitly so the user can decide whether to come back to it.
 
 Spot-check before publishing: cross-reference subagent fragments against `git log` and the actual state on disk. Subagents occasionally over-claim what they accomplished; an orchestrator pass to verify "did the subagent actually do what it reported?" is part of the summary's quality. If a discrepancy turns up, correct the summary and note the discrepancy.

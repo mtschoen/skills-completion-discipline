@@ -25,6 +25,7 @@ predecessor_handoff: <path of the previous link's handoff, or null>
 rescoped_from: <old chain>-<n>   # only on link 1 of a re-scoped chain; see Chain scope
 status: continue | blocked | done
 attendance: attended | unattended   # always present; see Attendance
+scope: wide                         # only when the owner asked for a wide or single-orchestrator session; see Wide chains
 auto_through: <link number>         # always present; 10 at link 1; see Link budget
 estimated_links_remaining: <k>      # only when the chain paused at its link budget
 successor:            # omitted when status != continue
@@ -58,6 +59,7 @@ Include every required section, writing "None" where empty:
 - **Inherited owner rulings (do not reopen):** only rulings that still constrain the next steps, one line each, tagged with the link that made it ("None" when none is live). A ruling about work still in flight is quoted verbatim, trimmed to its operative sentence. A standing-policy ruling (how to run things, what never to do) does not ride in the handoff: the first link that carries it records it in a memory note (or the repository's `AGENTS.md` when it is repository policy) and the handoff keeps a one-line pointer naming that record, only while the next steps depend on it. Drop a ruling once the work it governed is complete and its record exists on the forge or in memory, naming that record under "Done this link". Drop a one-time answer in the link that carries it out. When the owner gives the same answer again (for example granting the same permission-mode switch), update the existing line's link tag; never add a second line.
 - **Questions waiting for the owner (one per turn, in plain chat):** links to the `owner-decision` items filed for questions still open at wrap (see Owner questions at wrap); only the link-budget question may be written out here, since it belongs to the session chain
 - **Next steps, in order.** Every item must retain an explicit unchanged-carry count tag: `[carried: 0]` when newly introduced or when its scope is substantively modified; `[carried: <count + 1>]` when copied forward without material change from the predecessor handoff. An item carried unchanged for two links (`[carried: 2]`) reaches the limit: this link must either complete it (recorded in "Done this link"), convert it to a tracked forge issue, or drop it with a stated reason in the handoff; it cannot ride a third time (`[carried: 3]` is prohibited). Before deleting the predecessor handoff, the successor must inspect the predecessor's tags, update unchanged items to `[carried: <count + 1>]` (or `[carried: 0]` if substantively modified), enforce retirement on any item that reached the two-link limit, and verify that all carried items in the new handoff comply with the limit.
+- **Goal coverage (only with `scope: wide`):** the coverage table, one row per goal on the owner's goal list: goal, lanes run this link, last link that touched it, and the next runnable agent step or `waiting on owner: <item>`. Next steps must then hold steps from more than one goal; a goal with runnable agent work and no lane for two links gets the first of them.
 - **How to run the lanes:** only what this link learned or what differs from the lane recipes already recorded; stable invocations live in a memory note or skill and are named, not copied
 - **Worktrees and in-flight work (PRs, background jobs)**
 
@@ -76,6 +78,16 @@ An unattended link runs to its stopping point without waiting on the owner:
 - On a reversible choice it takes the conventional default, records the choice and its reason under Done this link, and files the matching question so the owner can overturn it.
 - It parks irreversible or owner-only steps in Next steps and moves on to the next step. These include merging to a protected branch, closing issues or PRs, force-pushing, deleting branches, and anything sent to an outside person or service. An inherited ruling that approves that specific action unparks it.
 - It still stops at a permission prompt, which no wording can prevent. An unattended successor is always started in `auto` permission mode (see Successor permission mode).
+
+## Wide chains
+
+A wide chain is one the owner asked to run every goal at once ("go wide", "keep it wide", "single orchestrator"); it carries `scope: wide` from then on. Other chains omit the field and stay focused. A wide chain narrows through its own handoffs: an ordered Next steps list drawn from one goal makes every successor work that goal. The Goal coverage section counters that:
+
+- **At link start.** Read Goal coverage with Next steps. If every inherited step sits in one goal, add steps for other goals from the table before the first dispatch.
+- **During the link.** Start at least one lane on a goal other than the one that dominated the previous link, and keep background lanes running on other goals while the owner drills into one topic. The fleet-orchestration skill, "Wide orchestrator sessions", has the full rules.
+- **At the wrap.** Update the table, then state it in the Phase 4 summary in a few lines: which goals got lanes, which did not, and why.
+
+A wide chain's `goal` is the whole goal list, so work moving between goals is not a Pivot under Chain scope.
 
 ## Chain scope
 
