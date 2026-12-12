@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -43,6 +44,16 @@ FILLED_CHAINED_SENTINEL = (
     "That was a chained /wrap. Link 1 is closed; "
     "settle-and-cure-2 has NOT been started. Paste the command above to continue."
 )
+MAX_PYTEST_NODEID_LENGTH = 512
+
+
+def find_oversized_node_ids(
+    node_ids: Iterable[str],
+    max_length: int = MAX_PYTEST_NODEID_LENGTH,
+) -> list[tuple[str, int]]:
+    return [
+        (node_id, len(node_id)) for node_id in node_ids if len(node_id) > max_length
+    ]
 
 
 def find_posix_shell_executable() -> str | None:
@@ -201,7 +212,11 @@ def test_chained_sentinel_forms_say_whether_the_successor_is_running():
     assert len(set(CHAINED_SENTINELS)) == len(CHAINED_SENTINELS)
 
 
-@pytest.mark.parametrize("document_text", [SKILL_TEXT, CHAIN_TEXT])
+@pytest.mark.parametrize(
+    "document_text",
+    [SKILL_TEXT, CHAIN_TEXT],
+    ids=["skill-md", "chain-md"],
+)
 def test_closing_recipes_never_print_switch_client(document_text: str) -> None:
     assert "tmux switch-client -t <chain>-<n+1>" not in document_text
     assert "attach or switch command" not in document_text
@@ -442,3 +457,33 @@ def test_audit_generic_checks_classifier(
             f"Expected: {expected_classification}\n"
             f"Received output lines: {output_lines}"
         )
+
+
+def test_collected_node_ids_stay_bounded(request: pytest.FixtureRequest) -> None:
+    oversized = find_oversized_node_ids(item.nodeid for item in request.session.items)
+    assert not oversized, (
+        f"Pytest node IDs must stay <= {MAX_PYTEST_NODEID_LENGTH} chars "
+        "(Windows SetEnvironmentVariableW rejects PYTEST_CURRENT_TEST > 32767):\n"
+        + "\n".join(
+            f"  len={length}: {node_id[:80]!r}..." for node_id, length in oversized
+        )
+    )
+
+
+def test_find_oversized_node_ids_flags_embedded_document_text() -> None:
+    short_id = (
+        "wrap/tests/test_closing_sentinels.py::"
+        "test_closing_recipes_never_print_switch_client[skill-md]"
+    )
+    skill_id = (
+        "wrap/tests/test_closing_sentinels.py::"
+        f"test_closing_recipes_never_print_switch_client[{SKILL_TEXT}]"
+    )
+    chain_id = (
+        "wrap/tests/test_closing_sentinels.py::"
+        f"test_closing_recipes_never_print_switch_client[{CHAIN_TEXT}]"
+    )
+    assert find_oversized_node_ids([short_id, skill_id, chain_id]) == [
+        (skill_id, len(skill_id)),
+        (chain_id, len(chain_id)),
+    ]
