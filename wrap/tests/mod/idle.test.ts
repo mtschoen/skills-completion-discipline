@@ -1,7 +1,7 @@
 // Kept together so lifecycle race cases share the same mock-clock hook harness.
 import { expect, test } from 'claude-code/testing'
 
-import { start, completeTurn, runWrapSkill, holdPoint, TICK_MS, FIFTY_MINUTES, TEN_MINUTES, ONE_MESSAGE, WRAP_COMMAND } from './harness'
+import { start, startTurn, completeTurn, runWrapSkill, holdPoint, TICK_MS, FIFTY_MINUTES, TEN_MINUTES, ONE_MESSAGE, WRAP_COMMAND } from './harness'
 
 for (const tc of [
   { id: 'baseline' },
@@ -1370,3 +1370,87 @@ for (const via of ['prompt', 'turn', 'new session'] as const) {
     })
   }
 }
+
+for (const isQueued of [true, false]) {
+  const label = isQueued ? 'queued mid-turn' : 'control without queued prompt'
+  test(`a prompt queued mid-turn keeps the session busy for its own turn [${label}]`, async ($, on) => {
+    const { clock, ran } = await start($, on, { tokens: 150000 })
+    await $.prompt.submit({ text: 'first', wait: false })
+    await startTurn($, { text: 'first', turnId: 't1' })
+    if (isQueued) {
+      await clock.advance(TICK_MS)
+      await $.prompt.submit({ text: 'second, typed mid-turn', wait: false, turnId: 't1' })
+    }
+    await clock.advance(TICK_MS)
+    await completeTurn($)
+    if (isQueued) {
+      await startTurn($, { text: 'second, typed mid-turn', turnId: 't2' })
+      await clock.advance(FIFTY_MINUTES + 5 * TICK_MS)
+      expect(ran).toEqual([])
+      await completeTurn($)
+      await clock.advance(FIFTY_MINUTES)
+      expect(ran).toEqual([WRAP_COMMAND])
+    } else {
+      await clock.advance(FIFTY_MINUTES + 5 * TICK_MS)
+      expect(ran).toEqual([WRAP_COMMAND])
+    }
+  })
+}
+
+test('automatic compaction passes through during a queued prompt turn even under minTokens', async ($, on) => {
+  const { clock, ran } = await start($, on, { tokens: 20000 })
+  await $.prompt.submit({ text: 'first', wait: false })
+  await startTurn($, { text: 'first', turnId: 't1' })
+  await clock.advance(TICK_MS)
+  await $.prompt.submit({ text: 'second, typed mid-turn', wait: false, turnId: 't1' })
+  await clock.advance(TICK_MS)
+  await completeTurn($)
+  await startTurn($, { text: 'second, typed mid-turn', turnId: 't2' })
+  await clock.advance(FIFTY_MINUTES + 5 * TICK_MS)
+  expect(await $.session.compact({ trigger: 'auto', messages: ONE_MESSAGE })).toEqual({ messages: ONE_MESSAGE })
+  expect(ran).toEqual([])
+  await completeTurn($)
+  await clock.advance(FIFTY_MINUTES)
+  expect((await $.session.compact({ trigger: 'auto', messages: ONE_MESSAGE })).skip).toBeDefined()
+})
+
+for (const tokens of [150000, 20000]) {
+  test(`a subagent turn.start does not mark the main loop busy [tokens=${tokens}]`, async ($, on) => {
+    const { clock, ran } = await start($, on, { tokens })
+    await startTurn($, { turnId: 'sub-t1', agentId: 'sub-1' })
+    await clock.advance(FIFTY_MINUTES)
+    if (tokens >= 60000) {
+      expect(ran).toEqual([WRAP_COMMAND])
+    } else {
+      expect(ran).toEqual([])
+      expect((await $.session.compact({ trigger: 'auto', messages: ONE_MESSAGE })).skip).toBeDefined()
+    }
+  })
+}
+
+test('a turn.start after session.end is ignored and does not affect the next session', async ($, on) => {
+  const { clock, ran } = await start($, on, { tokens: 150000 })
+  await $.session.end({ reason: 'clear', sessionId: 'abc123', resume: { id: 'abc123' } })
+  await startTurn($, { turnId: 'stale-t1' })
+  await $.session.start({ surface: 'terminal', isInteractive: true, cwd: '/work' })
+  await clock.advance(FIFTY_MINUTES)
+  expect(ran).toEqual([WRAP_COMMAND])
+})
+
+test('a main-loop turn.start on a wrapped session keeps the session busy without clearing the wrap', async ($, on) => {
+  const { clock, submitted } = await start($, on, { useDefaultPrompt: true })
+  await runWrapSkill($)
+  await completeTurn($)
+
+  // Standalone main-loop turn.start (e.g. engine prompt) marks the session busy
+  await startTurn($, { turnId: 'engine-t1' })
+  await clock.advance(FIFTY_MINUTES + 5 * TICK_MS)
+  expect(await $.session.compact({ trigger: 'auto', messages: ONE_MESSAGE })).toEqual({ messages: ONE_MESSAGE })
+  expect(submitted).toEqual([])
+
+  // Once that turn completes, the earlier wrap still stands
+  await completeTurn($)
+  await clock.advance(FIFTY_MINUTES * 2)
+  expect(submitted).toEqual([])
+  expect((await $.session.compact({ trigger: 'auto', messages: ONE_MESSAGE })).skip).toBeDefined()
+})

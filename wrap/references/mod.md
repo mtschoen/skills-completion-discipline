@@ -80,7 +80,8 @@ after a `/clear` takes whatever the store then holds, which can be the
 cleared conversation's outcomes.
 
 Within a session, a newer prompt does not undo a busy turn that is still
-running. An owner prompt or command, or a finished turn, takes effect as it
+running, and a main-loop turn start marks the session busy while that turn
+runs (including turns started from prompts queued behind an earlier turn). An owner prompt or command, or a finished turn, takes effect as it
 arrives: it clears a wrap where it should and drops the idle deadline it
 replaces before it reads the clock, so a tick during that read never wraps on
 the old deadline, and a newer event during the read keeps its own. An owner
@@ -96,10 +97,7 @@ read goes through (there is no idle time to compare), unless the session is
 already wrapped. A turn's outcome (wrapped, resumed or aborted) is settled and
 saved as its completion arrives, before that read, so an exit or a compaction
 right after it sees the wrap. The idle turn's outcome is judged by the prompt
-it submitted, even if a reload changed the configured prompt meanwhile. One
-limit: a prompt queued behind a running turn leaves the mod thinking the
-session is idle while the queued turn runs, since the running turn's end
-clears the busy flag; this is tracked separately.
+it submitted, even if a reload changed the configured prompt meanwhile.
 
 State saved for a reload holds outcomes only: whether a wrap finished, the
 turn count and whether the nudge fired. An idle prompt still running belongs
@@ -113,8 +111,8 @@ write.
 
 A reload is the same session. Only the first `session.start` of a process
 is awaited by Claude Code, so a reload's start runs while other events arrive:
-every other event (prompt, command, wrap skill, turn completion, session end
-and its exit reminder, compaction) waits at a start gate until the start has
+every other event (prompt, command, wrap skill, turn start, turn completion,
+session end and its exit reminder, compaction) waits at a start gate until the start has
 read its settings and the stored state, and is then handed on in the order it
 came. The idle check's tick does not wait: it is skipped while the gate is
 held, and the next scheduled tick checks again. A reload's start resets

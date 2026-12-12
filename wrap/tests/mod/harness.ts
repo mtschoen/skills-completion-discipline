@@ -96,6 +96,7 @@ export async function start(
   const stateOperations: string[] = []
   on('session.start', () => ({ cwd: '/work' }))
   on('session.end', () => ({ sessionId: 'abc123' }))
+  on('turn.start', ($, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
   on('skill.prompt', async ($, e) => {
     if (onSkillPrompt) return await onSkillPrompt($, e)
@@ -170,6 +171,10 @@ export function holdPoint() {
     },
     release: () => release(),
   }
+}
+
+export function startTurn($, overrides: Record<string, unknown> = {}) {
+  return $.turn.start({ text: '', turnId: 't1', ...overrides })
 }
 
 export function completeTurn($) {

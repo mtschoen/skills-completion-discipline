@@ -8,6 +8,7 @@ import {
   onPromptSubmit,
   onCommandRun,
   onSkillPrompt,
+  onTurnStart,
   onTurnComplete,
   onSessionCompact,
   onSessionModeRender,
@@ -44,6 +45,8 @@ export function register(on, options) {
   on('command.run', onCommandRun).catch(async ($, e, next) => next(e))
 
   on('skill.prompt', { skill: 'wrap' }, onSkillPrompt)
+
+  on('turn.start', onTurnStart)
 
   on('turn.complete', onTurnComplete)
 

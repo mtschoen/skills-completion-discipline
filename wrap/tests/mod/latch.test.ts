@@ -1,6 +1,6 @@
 // What the wrap mod keeps through a reload, and the two "already wrapped" reply cases.
 import { expect, test } from 'claude-code/testing'
-import { start, completeTurn, runWrapSkill, holdPoint, TICK_MS, FIFTY_MINUTES, TEN_MINUTES, ONE_MESSAGE, WRAP_COMMAND } from './harness'
+import { start, startTurn, completeTurn, runWrapSkill, holdPoint, TICK_MS, FIFTY_MINUTES, TEN_MINUTES, ONE_MESSAGE, WRAP_COMMAND } from './harness'
 // The test's own copy of the latch module, apart from the one the mod loads:
 // the writer is driven directly with a hand-made `$`.
 import { latch as ownLatch, persist as ownPersist, whenStarted as ownWhenStarted } from '../../hooks/latch.js'
@@ -404,6 +404,34 @@ test('the start gate lets an event through when the gate itself fails', async ()
   ownLatch.ready = broken
   await expect(ownWhenStarted()).resolves.toBe(undefined)
   ownLatch.ready = null
+})
+
+test('a turn start delivered while the start reads the store waits for the gate and marks the session busy', async ($, on) => {
+  const read = holdPoint()
+  let isFirst = true
+  const stored = new Map<string, unknown>([
+    ['session', { isWrapDone: false, turnsCompleted: 2, isNudgeFired: false }],
+  ])
+  const { started, clock, ran } = await start($, on, {
+    stored,
+    deferStart: true,
+    onStateGet: () => {
+      if (!isFirst) return
+      isFirst = false
+      return read.pause()
+    },
+  })
+  await read.isReached
+  const turnStart = startTurn($, { turnId: 't-gated' })
+  await clock.settle()
+  read.release()
+  await started
+  await turnStart
+  await clock.advance(FIFTY_MINUTES + 5 * TICK_MS)
+  expect(ran).toEqual([])
+  await completeTurn($)
+  await clock.advance(FIFTY_MINUTES)
+  expect(ran).toEqual([WRAP_COMMAND])
 })
 
 test('a turn completion delivered while the start reads the store is counted after the restore', async ($, on) => {

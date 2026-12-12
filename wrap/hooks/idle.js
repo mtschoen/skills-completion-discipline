@@ -310,6 +310,14 @@ export async function onSkillPrompt($, e, next) {
   return result
 }
 
+export async function onTurnStart($, e, next) {
+  if (e.agentId) return next(e)
+  if (latch.ready) await whenStarted()
+  if (!latch.isSessionActive) return next(e)
+  latch.isBusy = true
+  return next(e)
+}
+
 // Everything a turn's end decides is decided in one synchronous step as it is
 // delivered, and saved at once: an exit, a compaction or a prompt that comes
 // while its clock read is pending sees the outcome, and so does the store.
