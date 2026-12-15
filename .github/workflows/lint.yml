@@ -101,6 +101,24 @@ jobs:
         working-directory: smoke-test
         run: pytest evals/ab/
 
+  mod:
+    # The wrap mod's own suite (wrap/tests/mod/*.test.ts) runs under the Claude
+    # Code CLI, not pytest. GitHub-hosted runners install the CLI at the pin in
+    # ci/github-hosted-claude.sh; a fleet runner uses the one its image carries
+    # and, until the image has one, reports the checks as not run (issue 135).
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # A background update mid-job would move the CLI off its pin
+      DISABLE_AUTOUPDATER: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the Claude Code CLI (GitHub-hosted runners only)
+        if: github.server_url == 'https://github.com'
+        run: bash ci/github-hosted-claude.sh
+      - name: wrap mod
+        run: bash ci/mod-tests.sh wrap
+
   shellcheck:
     runs-on: ubuntu-latest
     timeout-minutes: 5
