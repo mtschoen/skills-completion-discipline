@@ -4,9 +4,10 @@
 const DEFAULT_IDLE_MINUTES = 50
 const DEFAULT_MIN_TOKENS = 60000
 const DEFAULT_NUDGE_TOKENS = 250000
-// Prompts the engine queued on its own, not the owner coming back: they must
-// not clear a wrap that is running or done.
-const ENGINE_PROMPT_ORIGINS = ['task-notification', 'auto-continuation']
+// Prompts that are not the owner coming back: ones the engine queued on its
+// own, a subagent's hand-back and another session's message. They must not
+// clear a wrap that is running or done.
+const ENGINE_PROMPT_ORIGINS = ['task-notification', 'auto-continuation', 'peer', 'peer-send-message']
 
 export const latch = {
   // Settings for this activation, filled in by readSettings
@@ -61,8 +62,12 @@ export function isPromptDropped(result) {
   return Boolean(result && typeof result.drop === 'string')
 }
 
+// Another plugin's prompt is not the owner either, unless that plugin
+// submitted it as the owner's own words.
 export function isEnginePrompt(e) {
-  return ENGINE_PROMPT_ORIGINS.includes(e.origin?.kind)
+  const origin = e.origin
+  if (origin?.kind === 'plugin') return origin.asUser !== true
+  return ENGINE_PROMPT_ORIGINS.includes(origin?.kind)
 }
 
 export function isWrapActive() {

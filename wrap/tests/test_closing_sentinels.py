@@ -200,6 +200,18 @@ def test_skill_carries_all_three_sentinels():
         assert chained_sentinel in SKILL_TEXT
 
 
+def test_wrap_mod_recognizes_the_closing_sentinels_the_skill_prints():
+    # The mod spells the sentinels itself; a reworded skill must not leave it behind.
+    sentinel_module = (WRAP_DIRECTORY / "hooks" / "sentinel.js").read_text(
+        encoding="utf-8"
+    )
+    chained_start = "That was a chained /wrap. Link "
+    assert COMPLETED_SENTINEL in sentinel_module
+    assert chained_start in sentinel_module
+    assert all(sentinel.startswith(chained_start) for sentinel in CHAINED_SENTINELS)
+    assert INTERRUPTED_SENTINEL not in sentinel_module
+
+
 def test_chain_reference_carries_every_chained_sentinel_form():
     for chained_sentinel in CHAINED_SENTINELS:
         assert chained_sentinel in CHAIN_TEXT

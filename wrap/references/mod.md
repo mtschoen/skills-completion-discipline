@@ -35,9 +35,17 @@ Triggers on a session that sat idle. It never wraps a session that is not intera
   prompt fires until the owner's next prompt or command. It says so with one
   dim transcript line and pins no status line, since nothing is wrong. A wrap
   run by a subagent does not count.
-- Keeps a wrap through background task notifications: a task reporting in
-  while the wrap runs, or after it finished, does not re-arm the check; only
-  the owner's next prompt or command does.
+- Recognizes a wrap by its closing sentinel too: a main-loop turn whose answer
+  ends in the completed or a chained sentinel counts as wrapped, with or
+  without the skill expanding. Once the skill is in context the model wraps
+  again without loading it, so a second wrap in one session raises no skill
+  expansion. The interrupted sentinel, an aborted turn and a sentinel quoted
+  before the last line do not count.
+- Keeps a wrap through prompts that are not the owner: a background task
+  notification, a subagent's hand-back, another session's message or another
+  plugin's prompt, arriving while the wrap runs or after it finished, does not
+  re-arm the check; only the owner's next prompt or command does. A plugin
+  prompt submitted as the owner's own words counts as the owner.
 - Stands down when the model answers the idle prompt with the line
   `Already wrapped; nothing to do.`, which the default prompt asks for when an
   earlier wrap still stands (one the mod does not remember after a new process, such as `claude --resume`, or a failed state read).
@@ -131,7 +139,8 @@ write wins.
 
 Triggers when an interactive session ends because the owner left or the
 process was told to stop (not a `/clear`, a resume or a logout), after at
-least one turn completed, and no wrap ran. It writes one line straight to the
+least one turn completed, and no wrap ran or the owner prompted again after
+the last one. It writes one line straight to the
 terminal, after the screen is gone, with the command to go back:
 `wrap: this session ended without a wrap. To go back: claude --resume <id>, then /wrap`.
 Typing `/exit` or `/quit` does not clear a finished wrap, so a wrapped session stays silent. It reports whether the wrap ran, never the repository's state, and never runs

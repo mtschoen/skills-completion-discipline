@@ -4,6 +4,7 @@
 // prompt cache. Compaction of an idle session is vetoed so the wrap is what
 // the owner comes back to.
 
+import { endsWithClosingSentinel } from './sentinel.js'
 import { latch, readSettings, noteActivity, resetForUser, resetForNewSession, isEnginePrompt, isPromptDropped, persist, restore, whenStarted, readClock, readClockIfAble, setActivityTime, dropDeadline } from './latch.js'
 
 const TICK_MS = 60000
@@ -349,7 +350,7 @@ function settleTurnOutcome($, e) {
     latch.isWrapInFlight = false
     latch.isManualWrapPending = false
     latch.activeAttemptId = 0
-    const didWrap = latch.hasWrapRun || !isOutcomeDecidedByModel()
+    const didWrap = latch.hasWrapRun || !isOutcomeDecidedByModel() || endsWithClosingSentinel(e.answer)
     latch.hasWrapRun = false
     if (e.isAborted) {
       latch.isWrapSubmitted = false
@@ -375,7 +376,10 @@ function settleTurnOutcome($, e) {
       latch.wrapAttempts++
       $.ui.status('idle check resumed unfinished work; it wraps on the next idle stretch')
     }
-  } else if (latch.isManualWrapPending) {
+  } else if (latch.isManualWrapPending || endsWithClosingSentinel(e.answer)) {
+    // The wrap skill expanded during this turn, or the answer ends in the
+    // skill's closing sentinel: a wrap run from a skill already in context
+    // raises no skill.prompt, so the sentinel is its only evidence.
     latch.isManualWrapPending = false
     if (e.isAborted) {
       latch.isWrapSubmitted = false

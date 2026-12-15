@@ -121,3 +121,93 @@ for (const isWrapped of [false, true]) {
     expect(processRuns.length).toBe(isWrapped ? 0 : 1)
   })
 }
+
+const COMPLETED_SENTINEL = "That's a /wrap. Go ahead and close the session."
+const CHAINED_SENTINEL =
+  'That was a chained /wrap. Link 7 is closed; settle-and-cure-8 is already running in tmux. Open it with the command above; do not start another.'
+const INTERRUPTED_SENTINEL =
+  'That was an interrupted /wrap. The session is NOT in a clean wrap state - some items may still be dirty, uncommitted, or unsaved.'
+
+function completeTurnWith($, answer: string) {
+  return $.turn.complete({ turnId: 't1', answer, durationMs: 10, isAborted: false, reason: 'answer', usage: null })
+}
+
+async function wrapBySkill($) {
+  await $.prompt.submit({ text: '/wrap', wait: false, origin: { kind: 'composer' } })
+  await $.skill.prompt({ skill: 'wrap', text: 'wrap body', args: '' })
+  await completeTurn($)
+}
+
+// The skill is already in context after the first wrap, so the model wraps
+// again without loading it: the closing sentinel is the only evidence.
+for (const [label, sentinel] of [['completed', COMPLETED_SENTINEL], ['chained', CHAINED_SENTINEL]] as const) {
+  test('says nothing when a later wrap ran without the skill loading again and closed with the ' + label + ' sentinel', async ($, on) => {
+    const { processRuns, logged } = await start($, on)
+    await wrapBySkill($)
+    await $.prompt.submit({ text: 'one more thing', wait: false, origin: { kind: 'composer' } })
+    await completeTurn($)
+    await $.prompt.submit({ text: 'ok, wrap this session', wait: false, origin: { kind: 'composer' } })
+    await completeTurnWith($, '## Wrap summary\n\nAll clean.\n\n' + sentinel + '\n')
+    expect(logged[logged.length - 1]).toMatch(/already wrapped/)
+    await $.session.end(LEAVE)
+    expect(processRuns).toEqual([])
+  })
+}
+
+test('an interrupted wrap sentinel is not a wrap', async ($, on) => {
+  const { processRuns } = await start($, on)
+  await oneTurn($)
+  await $.prompt.submit({ text: 'wrap this session', wait: false, origin: { kind: 'composer' } })
+  await completeTurnWith($, 'cancelled - completed: X / pending: Y\n\n' + INTERRUPTED_SENTINEL)
+  await $.session.end(LEAVE)
+  expect(processRuns.length).toBe(1)
+})
+
+test('a closing sentinel quoted mid-answer is not a wrap', async ($, on) => {
+  const { processRuns } = await start($, on)
+  await $.prompt.submit({ text: 'what does the wrap print at the end?', wait: false, origin: { kind: 'composer' } })
+  await completeTurnWith($, 'It ends with this line:\n\n' + COMPLETED_SENTINEL + '\n\nNothing was wrapped just now.')
+  await $.session.end(LEAVE)
+  expect(processRuns.length).toBe(1)
+})
+
+test('a closing sentinel in an aborted turn or from a subagent is not a wrap', async ($, on) => {
+  const { processRuns } = await start($, on)
+  await oneTurn($)
+  await $.turn.complete({ turnId: 't2', answer: COMPLETED_SENTINEL, durationMs: 10, isAborted: false, reason: 'answer', usage: null, agentId: 'sub-1' })
+  await $.prompt.submit({ text: 'wrap', wait: false, origin: { kind: 'composer' } })
+  await $.turn.complete({ turnId: 't3', answer: COMPLETED_SENTINEL, durationMs: 10, isAborted: true, reason: 'aborted', usage: null })
+  await $.session.end(LEAVE)
+  expect(processRuns.length).toBe(1)
+})
+
+// A subagent's hand-back, another session's message and another plugin's
+// prompt are not the owner coming back.
+const NOT_THE_OWNER = [
+  ['a peer message', { kind: 'peer' }],
+  ['a peer SendMessage delivery', { kind: 'peer-send-message' }],
+  ["another plugin's prompt", { kind: 'plugin', name: 'other-mod' }],
+] as const
+
+for (const [label, origin] of NOT_THE_OWNER) {
+  test('says nothing when ' + label + ' lands during the wrap turn and again after it', async ($, on) => {
+    const { processRuns } = await start($, on)
+    await $.prompt.submit({ text: '/wrap', wait: false, origin: { kind: 'composer' } })
+    await $.skill.prompt({ skill: 'wrap', text: 'wrap body', args: '' })
+    await $.prompt.submit({ text: 'a report', wait: false, isMeta: true, origin, turnId: 't1' })
+    await completeTurn($)
+    await $.prompt.submit({ text: 'another report', wait: false, isMeta: true, origin })
+    await completeTurn($)
+    await $.session.end(LEAVE)
+    expect(processRuns).toEqual([])
+  })
+}
+
+test("a plugin prompt submitted as the owner's own words clears a finished wrap", async ($, on) => {
+  const { processRuns } = await start($, on)
+  await wrapBySkill($)
+  await $.prompt.submit({ text: 'keep going', wait: false, origin: { kind: 'plugin', name: 'other-mod', asUser: true } })
+  await completeTurn($)
+  await $.session.end(LEAVE)
+  expect(processRuns.length).toBe(1)
+})

@@ -1454,3 +1454,21 @@ test('a main-loop turn.start on a wrapped session keeps the session busy without
   expect(submitted).toEqual([])
   expect((await $.session.compact({ trigger: 'auto', messages: ONE_MESSAGE })).skip).toBeDefined()
 })
+
+test('an idle check answered by wrapping without loading the skill again counts as a wrap', async ($, on) => {
+  const { clock, submitted, statuses } = await start($, on, { useDefaultPrompt: true })
+  await clock.advance(FIFTY_MINUTES)
+  expect(submitted.length).toBe(1)
+  // The skill was loaded earlier in the session, so no skill.prompt is raised
+  await $.turn.complete({
+    turnId: 't1',
+    answer: "Fast wrap done.\n\nThat's a /wrap. Go ahead and close the session.",
+    durationMs: 10,
+    isAborted: false,
+    reason: 'answer',
+    usage: null,
+  })
+  expect(statuses[statuses.length - 1]).toMatch(/wrapped while idle/)
+  await clock.advance(FIFTY_MINUTES * 3)
+  expect(submitted.length).toBe(1)
+})
