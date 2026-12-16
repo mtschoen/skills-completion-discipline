@@ -100,7 +100,38 @@ def worktree_locked(target_path: str) -> bool:
         return True
     return os.path.isfile(os.path.join(res.stdout.strip(), "locked"))
 
-def check_precondition(pre: str, target_path: str) -> tuple[bool, str]:
+def worktree_verified(target_path: str, item: dict) -> tuple[bool, str]:
+    def git(*arguments: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", target_path, *arguments], capture_output=True, text=True, timeout=30)
+
+    try:
+        status = git("status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none")
+        if status.returncode != 0 or status.stdout:
+            return False, "Worktree is dirty or unreadable; re-run the audit"
+        directory = git("rev-parse", "--absolute-git-dir")
+        if directory.returncode != 0 or not directory.stdout.strip():
+            return False, "Cannot resolve worktree administrative directory; re-run the audit"
+        admin_dir = Path(directory.stdout.strip())
+        if (admin_dir / "locked").exists() or any(admin_dir.glob("*.lock")):
+            return False, "Worktree is locked; re-run the audit"
+        for field, arguments in (
+            ("audited_head", ("rev-parse", "HEAD")),
+            ("audited_branch", ("symbolic-ref", "-q", "HEAD")),
+            ("merge_head", ("rev-parse", "--verify", str(item.get("merge_ref", "")))),
+        ):
+            result = git(*arguments)
+            detached = field == "audited_branch" and result.returncode == 1
+            if field not in item or (result.returncode != 0 and not detached) or result.stdout.strip() != str(item[field]):
+                return False, f"Worktree evidence missing or changed: {field}; re-run the audit"
+        if not item.get("merge_ref") or not item.get("audited_head"):
+            return False, "Worktree merge evidence is missing; re-run the audit"
+        if git("merge-base", "--is-ancestor", str(item["audited_head"]), str(item["merge_head"])).returncode != 0:
+            return False, "Audited commit is no longer merged; re-run the audit"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"Worktree verification failed: {exc}; re-run the audit"
+    return True, ""
+
+def check_precondition(pre: str, target_path: str, item: dict) -> tuple[bool, str]:
     if not pre or pre == "none":
         return True, ""
     if pre.startswith("process_stopped:"):
@@ -122,10 +153,7 @@ def check_precondition(pre: str, target_path: str) -> tuple[bool, str]:
     if pre == "worktree_clean":
         if not target_path or not os.path.isdir(target_path):
             return False, f"Worktree path missing: {target_path}"
-        res = subprocess.run(["git", "-C", target_path, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], capture_output=True, text=True)
-        if res.returncode != 0 or res.stdout.strip():
-            return False, "Worktree is dirty or unreadable"
-        return True, ""
+        return worktree_verified(target_path, item)
     if pre == "dir_empty":
         if not target_path or not os.path.isdir(target_path):
             return False, f"Directory missing: {target_path}"
@@ -185,8 +213,10 @@ for item in items:
         had_refusal = True
         continue
 
-    ok, reason = check_precondition(precondition, target_path)
+    ok, reason = check_precondition(precondition, target_path, item)
     if not ok:
+        if kind == "worktree_merged_clean":
+            had_refusal = True
         append_log({
             "timestamp": now,
             "item": what,
@@ -227,6 +257,16 @@ for item in items:
             if r.returncode != 0:
                 outcome, stderr_str = "failed", r.stderr.strip()
         elif kind == "worktree_merged_clean":
+            verified, reason = worktree_verified(target_path, item)
+            if not verified:
+                outcome, stderr_str = "refused", reason
+                had_refusal = True
+                append_log({
+                    "timestamp": now, "item": what, "kind": kind, "path": target_path,
+                    "action": action, "bytes_before": bytes_before,
+                    "bytes_after": measure_path_bytes(target_path), "outcome": outcome, "stderr": stderr_str,
+                })
+                continue
             audited_tip = str(item.get("tip_sha", "")).strip()
             tip_res = subprocess.run(["git", "-C", target_path, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=30)
             current_tip = tip_res.stdout.strip() if tip_res.returncode == 0 else ""

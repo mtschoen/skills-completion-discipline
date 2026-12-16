@@ -109,6 +109,14 @@ def test_git_enforces_worktree_lock_taken_after_precheck(tmp_path: Path) -> None
         str(unlocked_worktree),
     )
     tip_sha = _run_git(home, "-C", str(repository), "rev-parse", "HEAD").stdout.strip()
+    _run_git(
+        home,
+        "-C",
+        str(repository),
+        "update-ref",
+        "refs/remotes/origin/main",
+        tip_sha,
+    )
 
     copied_scripts = tmp_path / "scripts"
     shutil.copytree(SCRIPTS_DIR, copied_scripts)
@@ -130,6 +138,10 @@ def test_git_enforces_worktree_lock_taken_after_precheck(tmp_path: Path) -> None
                     "classification": "safe-mechanical",
                     "precondition": "worktree_clean",
                     "tip_sha": tip_sha,
+                    "audited_head": tip_sha,
+                    "audited_branch": "",
+                    "merge_ref": "refs/remotes/origin/main",
+                    "merge_head": tip_sha,
                 }
                 for worktree in (locked_worktree, unlocked_worktree)
             ]

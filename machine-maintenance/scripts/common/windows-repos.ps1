@@ -211,8 +211,16 @@ function Invoke-ReposAudit {
                 # Skip the active checkout running this script
                 continue
             }
-            $wtBranch = (& git -C $wtPath rev-parse --abbrev-ref HEAD 2>$null)
-            $wtTip = (& git -C $wtPath rev-parse HEAD 2>$null)
+            $previousOutputEncoding = [Console]::OutputEncoding
+            try {
+                [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+                $wtBranch = (& git -C $wtPath rev-parse --abbrev-ref HEAD 2>$null)
+                $wtBranchRef = "$(& git -C $wtPath symbolic-ref -q HEAD 2>$null)".Trim()
+                $wtTip = (& git -C $wtPath rev-parse HEAD 2>$null)
+                $wtMergeHead = "$(& git -C $wtPath rev-parse --verify refs/remotes/origin/main 2>$null)".Trim()
+            } finally {
+                [Console]::OutputEncoding = $previousOutputEncoding
+            }
             $wtDirty = @(& git -C $wtPath status --porcelain --untracked-files=all --ignore-submodules=none 2>$null).Count
             $wtLocked = Test-WorktreeLocked -WorktreePath $wtPath
             $isAncestor = $false
@@ -259,7 +267,7 @@ function Invoke-ReposAudit {
 
             if ($statusClass -eq 'merged-safe-to-remove') {
                 $staleWorktreeCount++
-                $findings.Add((New-Finding -Section 'repos' -Kind 'worktree_merged_clean' -What "Merged clean worktree $($wtDir.Name) ($wtBranch)" -Path $wtPath -Evidence "Clean working tree; branch tip $wtTip is merged into origin/main" -Recommendation 'delete' -Confidence 'high' -Rationale "Worktree is clean and its commits have landed on origin/main; single --force keeps Git's lock check if the worktree is locked after this audit" -ActionOnApproval "git -C '$parentRepoPath' worktree remove --force '$wtPath'" -Classification 'safe-mechanical' -Precondition 'worktree_clean' -TipSha "$wtTip"))
+                $findings.Add((New-Finding -Section 'repos' -Kind 'worktree_merged_clean' -What "Merged clean worktree $($wtDir.Name) ($wtBranch)" -Path $wtPath -Evidence "Clean working tree; branch tip $wtTip is merged into origin/main" -Recommendation 'delete' -Confidence 'high' -Rationale "Worktree is clean and its commits have landed on origin/main; single --force keeps Git's lock check if the worktree is locked after this audit" -ActionOnApproval "git -C '$parentRepoPath' worktree remove --force '$wtPath'" -Classification 'safe-mechanical' -Precondition 'worktree_clean' -TipSha "$wtTip" -AuditedHead "$wtTip" -AuditedBranch "$wtBranchRef" -MergeRef 'refs/remotes/origin/main' -MergeHead "$wtMergeHead" -MergeProof $(if ($isSquashMerged) { 'squash_merged' } else { 'ancestor' })))
             } else {
                 $staleWorktreeCount++
                 $findings.Add((New-Finding -Section 'repos' -Kind 'worktree_needs_review' -What "Worktree $($wtDir.Name) ($wtBranch, status: $statusClass, dirty: $wtDirty)" -Path $wtPath -Evidence "Parent: $parentRepoPath, branch: $wtBranch, dirty files: $wtDirty, classification: $statusClass" -Recommendation 'needs_human_judgment' -Confidence 'medium' -Rationale 'Worktree has uncommitted changes or non-ancestor commits requiring diff review or -ForgeToken squash-merge verification' -ActionOnApproval "git -C '$wtPath' status -sb; git -C '$wtPath' diff origin/main..HEAD --stat" -Classification 'needs-judgment'))

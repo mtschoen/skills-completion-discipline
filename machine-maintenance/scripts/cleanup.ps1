@@ -40,10 +40,43 @@ function Get-VolumeFreeMap {
     return $map
 }
 
+function Assert-WorktreeEvidence {
+    param($Item, [string]$TargetPath)
+    foreach ($field in @('audited_head', 'audited_branch', 'merge_ref', 'merge_head')) {
+        if (-not $Item.PSObject.Properties[$field] -or ($field -ne 'audited_branch' -and [string]::IsNullOrWhiteSpace([string]$Item.$field))) {
+            throw "Missing worktree evidence: $field; re-run the audit"
+        }
+    }
+    $previousOutputEncoding = [Console]::OutputEncoding
+    try {
+        [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+        $status = @(& git -C $TargetPath status --porcelain --untracked-files=all --ignore-submodules=none 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $status.Count) { throw 'Worktree is dirty or unreadable; re-run the audit' }
+        $directory = "$(& git -C $TargetPath rev-parse --absolute-git-dir 2>$null)".Trim()
+        if ($LASTEXITCODE -ne 0 -or -not $directory) { throw 'Cannot resolve worktree administrative directory; re-run the audit' }
+        if (Test-Path -LiteralPath (Join-Path $directory 'locked')) { throw 'Worktree is locked; re-run the audit' }
+        if (@(Get-ChildItem -LiteralPath $directory -Filter '*.lock' -Force -ErrorAction Stop).Count) { throw 'Worktree has active Git locks; re-run the audit' }
+        $head = "$(& git -C $TargetPath rev-parse HEAD 2>$null)".Trim()
+        if ($LASTEXITCODE -ne 0 -or $head -ne $Item.audited_head) { throw 'Worktree HEAD changed; re-run the audit' }
+        $branch = "$(& git -C $TargetPath symbolic-ref -q HEAD 2>$null)".Trim()
+        if ($LASTEXITCODE -notin @(0, 1) -or $branch -ne $Item.audited_branch) { throw 'Worktree branch changed; re-run the audit' }
+        $mergeHead = "$(& git -C $TargetPath rev-parse --verify $Item.merge_ref 2>$null)".Trim()
+        if ($LASTEXITCODE -ne 0 -or $mergeHead -ne $Item.merge_head) { throw 'Worktree merge reference changed; re-run the audit' }
+        $mergeProof = if ($Item.PSObject.Properties['merge_proof']) { $Item.merge_proof } else { 'ancestor' }
+        if ($mergeProof -ne 'squash_merged') {
+            & git -C $TargetPath merge-base --is-ancestor $Item.audited_head $Item.merge_head 2>$null
+            if ($LASTEXITCODE -ne 0) { throw 'Worktree ancestry proof no longer holds; re-run the audit' }
+        }
+    } finally {
+        [Console]::OutputEncoding = $previousOutputEncoding
+    }
+}
+
 function Test-ItemPrecondition {
     param(
         [Parameter(Mandatory)][string]$Precondition,
-        [string]$TargetPath = ''
+        [string]$TargetPath = '',
+        $Item
     )
     if ([string]::IsNullOrWhiteSpace($Precondition) -or $Precondition -eq 'none') {
         return [PSCustomObject]@{ ok = $true; reason = '' }
@@ -69,11 +102,12 @@ function Test-ItemPrecondition {
         if ([string]::IsNullOrWhiteSpace($TargetPath) -or -not (Test-Path -LiteralPath $TargetPath)) {
             return [PSCustomObject]@{ ok = $false; reason = "Worktree path does not exist: $TargetPath" }
         }
-        $statusLines = @(& git -C $TargetPath status --porcelain --untracked-files=all --ignore-submodules=none 2>$null)
-        if ($LASTEXITCODE -ne 0 -or $statusLines.Count -gt 0) {
-            return [PSCustomObject]@{ ok = $false; reason = "Worktree is dirty or unreadable ($($statusLines.Count) modified/untracked entries)" }
+        try {
+            Assert-WorktreeEvidence -Item $Item -TargetPath $TargetPath
+            return [PSCustomObject]@{ ok = $true; reason = '' }
+        } catch {
+            return [PSCustomObject]@{ ok = $false; reason = $_.Exception.Message }
         }
-        return [PSCustomObject]@{ ok = $true; reason = '' }
     }
     if ($Precondition -eq 'dir_empty') {
         if ([string]::IsNullOrWhiteSpace($TargetPath) -or -not (Test-Path -LiteralPath $TargetPath)) {
@@ -150,8 +184,9 @@ foreach ($item in $items) {
         continue
     }
 
-    $preCheck = Test-ItemPrecondition -Precondition $precondition -TargetPath $targetPath
+    $preCheck = Test-ItemPrecondition -Precondition $precondition -TargetPath $targetPath -Item $item
     if (-not $preCheck.ok) {
+        if ($kind -eq 'worktree_merged_clean') { $hadRefusal = $true }
         $logEntry = [ordered]@{
             timestamp    = (Get-Date).ToUniversalTime().ToString('o')
             item         = $what
@@ -198,13 +233,22 @@ foreach ($item in $items) {
                 if ($r.exit_code -ne 0) { $outcome = 'failed'; $stderrStr = if ($r.stderr) { $r.stderr } elseif ($r.error) { $r.error } elseif ($r.timed_out) { 'Command timed out' } else { "Command exited with code $($r.exit_code)" } }
             }
             'worktree_merged_clean' {
+                try {
+                    Assert-WorktreeEvidence -Item $item -TargetPath $targetPath
+                } catch {
+                    $outcome = 'refused'
+                    $stderrStr = $_.Exception.Message
+                    $hadRefusal = $true
+                }
                 $auditedTip = if ($item.PSObject.Properties['tip_sha']) { ([string]$item.tip_sha).Trim() } else { '' }
                 $currentTip = "$(& git -C $targetPath rev-parse HEAD 2>$null)".Trim()
                 $isLocked = Test-WorktreeLocked -WorktreePath $targetPath
-                if ([string]::IsNullOrWhiteSpace($auditedTip) -or $currentTip -ne $auditedTip) {
-                    $outcome = 'refused'
-                    $stderrStr = 'Worktree tip changed since audit; re-run the audit before removal'
-                    $hadRefusal = $true
+                if ($outcome -eq 'refused' -or [string]::IsNullOrWhiteSpace($auditedTip) -or $currentTip -ne $auditedTip) {
+                    if ($outcome -ne 'refused') {
+                        $outcome = 'refused'
+                        $stderrStr = 'Worktree tip changed since audit; re-run the audit before removal'
+                        $hadRefusal = $true
+                    }
                 } elseif ($isLocked) {
                     $outcome = 'refused'
                     $stderrStr = 'Worktree is locked; refusing removal'

@@ -705,8 +705,11 @@ def _run_worktree_guard_cases(bash: str, tmp_path: Path) -> None:
         check=True,
         env=git_env,
     ).stdout.strip()
+    run_git("-C", str(repo), "update-ref", "refs/remotes/origin/main", tip)
     locked_item = dict(merged[str(wt_merged)])
     locked_item["tip_sha"] = tip
+    locked_item["audited_head"] = tip
+    locked_item["merge_head"] = tip
     locked_manifest = tmp_path / "locked-manifest.json"
     locked_manifest.write_text(json.dumps([locked_item]), encoding="utf-8")
     locked = subprocess.run(

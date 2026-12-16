@@ -53,7 +53,12 @@ function New-Finding {
         [int64]$ReclaimBytes = 0,
         [string]$Precondition = 'none',
         [string]$Action = '',
-        [string]$TipSha = ''
+        [string]$TipSha = '',
+        [string]$AuditedHead = '',
+        [string]$AuditedBranch = '',
+        [string]$MergeRef = '',
+        [string]$MergeHead = '',
+        [string]$MergeProof = 'ancestor'
     )
     if ([string]::IsNullOrWhiteSpace($Action)) {
         $Action = $ActionOnApproval
@@ -74,6 +79,11 @@ function New-Finding {
         precondition       = $Precondition
         action             = $Action
         tip_sha            = $TipSha
+        audited_head       = $AuditedHead
+        audited_branch     = $AuditedBranch
+        merge_ref          = $MergeRef
+        merge_head         = $MergeHead
+        merge_proof        = $MergeProof
     }
 }
 

@@ -270,6 +270,14 @@ def test_audit_reports_forge_lookup_outcome(
     output = tmp_path / "out"
     raw = json.loads((output / "raw" / "repos.json").read_text(encoding="utf-8-sig"))
     assert [row["classification"] for row in raw["worktrees"]] == [classification]
+    if classification == "merged-safe-to-remove":
+        findings = json.loads(
+            (output / "findings.json").read_text(encoding="utf-8-sig")
+        )
+        merged = next(
+            item for item in findings if item["kind"] == "worktree_merged_clean"
+        )
+        assert merged["merge_proof"] == "squash_merged"
     report = (output / "report.md").read_text(encoding="utf-8-sig")
     blocked = report.split("## Blocked or skipped", maxsplit=1)[1]
     assert ("[repos]" in blocked) == (classification == "blocked")

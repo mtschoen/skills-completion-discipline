@@ -1,48 +1,26 @@
 # skills-completion-discipline - Test Report
 
-`2026-12-08`
+`2026-12-16T06:02:23-08:00`
 
 | Field | Value |
 |-------|-------|
 | **Status** | PASS |
 | **Mode** | best-effort |
-| **Tests** | Linux CI matrix: 244 total (159 passed, 0 failed, 85 skipped), plus 50 passing subtests; 2 eval-only suites collected 0 tests under the CI-allowed exit 5 rule |
-| **Git** | `d2c4ad5` plus this commit's changes |
+| **Tests** | machine-maintenance (native Windows): 141 total (96 passed, 1 failed, 44 skipped); all changed-behavior cases passed |
+| **Git** | `c90a909` plus this commit's changes |
 | **Coverage** | Not configured or measured; no coverage threshold changed |
-| **Lint** | ruff: 0 findings; markdownlint: 0 findings; shellcheck: 0 findings; 0 new suppressions or documented exceptions |
+| **Lint** | ruff: 0 findings; markdownlint: 0 findings; shellcheck: 0 findings; PSScriptAnalyzer: 0 error findings; 0 new suppressions or documented exceptions |
 | **Isolation** | Scratch pytest directories; focused Windows cases use isolated Git repositories and synthetic forge responses |
-
-## Suites
-
-| Suite | Passed | Skipped | Subtests passed | Seconds |
-| --- | ---: | ---: | ---: | ---: |
-| project-maintenance (Linux) | 24 | 0 | 29 | 0.24 |
-| wrap (Linux) | 75 | 24 | 0 | 12.51 |
-| machine-maintenance (Linux) | 43 | 61 | 0 | 34.91 |
-| smoke-test (Linux) | 17 | 0 | 21 | 2.61 |
-| machine-maintenance (Windows) | 62 | 42 | 0 | 214.99 |
-| Squash-merge regression module (Windows, PowerShell 7.7.0) | 12 | 0 | 0 | 19.91 |
+| **Pre-existing failure** | `test_locked_temp_directory_does_not_abort_repos_section`: ACL denial remains readable on this host; tracked in #141 |
 
 ## Commands
 
 ```bash
-uv sync --locked --offline --python 3.13
+python -m pytest -q -p no:cacheprovider machine-maintenance/tests --basetemp "$TMPDIR/windows-full-2"
+uv run --locked --offline ruff check machine-maintenance/tests
+uv run --locked --offline ruff format --check machine-maintenance/tests
 markdownlint-cli2 "**/*.md" "!**/.llm-harness/**"
 git ls-files -z '*.sh' | xargs -0 shellcheck --severity=error
-export RUFF_NO_CACHE=true PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONDONTWRITEBYTECODE=1
-for skill in docs-update escalate-over-shortcut; do
-  (cd "$skill" && ruff check evals/ && ruff format --check evals/ &&
-   { python -m pytest -q -p no:cacheprovider evals/ --ignore=evals/scenarios --basetemp "$scratch/linux-$skill" || test "$?" -eq 5; })
-done
-(cd project-maintenance && ruff check evals/ tests/ && ruff format --check evals/ tests/)
-(cd project-maintenance && python -m pytest -q -p no:cacheprovider tests/ --basetemp "$scratch/linux-project")
-(cd wrap && ruff check tests/ && ruff format --check tests/)
-(cd wrap && python -m pytest -q -p no:cacheprovider tests/ --basetemp "$scratch/linux-wrap")
-(cd machine-maintenance && ruff check tests/ && ruff format --check tests/)
-(cd machine-maintenance && python -m pytest -q -p no:cacheprovider tests/ --basetemp "$scratch/linux-machine")
-(cd smoke-test && ruff check evals/ab/ && ruff format --check evals/ab/)
-(cd smoke-test && python -m pytest -q -p no:cacheprovider evals/ab/ --basetemp "$scratch/linux-smoke")
-python -m pytest -q -p no:cacheprovider machine-maintenance/tests --basetemp "$scratch/windows"
-python -m pytest -q -p no:cacheprovider machine-maintenance/tests/test_windows_squash_merge.py --basetemp "$scratch/focused"
+pwsh -NoProfile -Command '$files = @("machine-maintenance/scripts/cleanup.ps1", "machine-maintenance/scripts/common/windows-helpers.ps1", "machine-maintenance/scripts/common/windows-repos.ps1"); $files | ForEach-Object { Invoke-ScriptAnalyzer -Path $_ -Severity Error }'
 git diff --check
 ```

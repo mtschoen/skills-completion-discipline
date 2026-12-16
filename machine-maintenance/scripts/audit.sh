@@ -121,6 +121,10 @@ add_finding() {
     local pre="${12:-none}"
     local act="${13:-$action_app}"
     local tip_sha="${14:-}"
+    local audited_head="${15:-}"
+    local audited_branch="${16:-}"
+    local merge_ref="${17:-}"
+    local merge_head="${18:-}"
 
     if command -v python3 >/dev/null 2>&1; then
         python3 -c '
@@ -129,11 +133,11 @@ import sys
 
 keys = ["kind", "what", "path", "evidence", "recommendation", "confidence", "rationale",
         "action_on_approval", "section", "os", "classification", "reclaim_bytes",
-        "precondition", "action", "tip_sha"]
-record = dict(zip(keys, sys.argv[1:16]))
+        "precondition", "action", "tip_sha", "audited_head", "audited_branch", "merge_ref", "merge_head"]
+record = dict(zip(keys, sys.argv[1:20]))
 record["reclaim_bytes"] = int(record["reclaim_bytes"] or 0)
 print(json.dumps(record, ensure_ascii=False))
-' "$kind" "$what" "$path" "$evidence" "$rec" "$conf" "$rationale" "$action_app" "$section" "$OS_NAME" "$class" "$bytes" "$pre" "$act" "$tip_sha" >> "$FINDINGS_TMP" || publish_error "Could not append to $FINDINGS_TMP"
+' "$kind" "$what" "$path" "$evidence" "$rec" "$conf" "$rationale" "$action_app" "$section" "$OS_NAME" "$class" "$bytes" "$pre" "$act" "$tip_sha" "$audited_head" "$audited_branch" "$merge_ref" "$merge_head" >> "$FINDINGS_TMP" || publish_error "Could not append to $FINDINGS_TMP"
         return
     fi
 
@@ -142,7 +146,7 @@ print(json.dumps(record, ensure_ascii=False))
         return
     fi
 
-    printf '{"kind":"%s","what":"%s","path":"%s","evidence":"%s","recommendation":"%s","confidence":"%s","rationale":"%s","action_on_approval":"%s","section":"%s","os":"%s","classification":"%s","reclaim_bytes":%s,"precondition":"%s","action":"%s","tip_sha":"%s"}\n' \
+    printf '{"kind":"%s","what":"%s","path":"%s","evidence":"%s","recommendation":"%s","confidence":"%s","rationale":"%s","action_on_approval":"%s","section":"%s","os":"%s","classification":"%s","reclaim_bytes":%s,"precondition":"%s","action":"%s","tip_sha":"%s","audited_head":"%s","audited_branch":"%s","merge_ref":"%s","merge_head":"%s"}\n' \
         "$(json_escape "$kind")" \
         "$(json_escape "$what")" \
         "$(json_escape "$path")" \
@@ -157,7 +161,11 @@ print(json.dumps(record, ensure_ascii=False))
         "$bytes" \
         "$(json_escape "$pre")" \
         "$(json_escape "$act")" \
-        "$(json_escape "$tip_sha")" >> "$FINDINGS_TMP" || publish_error "Could not append to $FINDINGS_TMP"
+        "$(json_escape "$tip_sha")" \
+        "$(json_escape "$audited_head")" \
+        "$(json_escape "$audited_branch")" \
+        "$(json_escape "$merge_ref")" \
+        "$(json_escape "$merge_head")" >> "$FINDINGS_TMP" || publish_error "Could not append to $FINDINGS_TMP"
 }
 
 # Sets MEASURED_BYTES. A missing target measures zero; a failed du is recorded as
@@ -337,8 +345,10 @@ run_repos_audit() {
                     stale_wt=$(( stale_wt + 1 ))
                     local dirty
                     dirty="$(git -C "$wt" status --porcelain --untracked-files=all --ignore-submodules=none 2>/dev/null | wc -l | tr -d ' ')"
-                    local wt_tip
+                    local wt_tip wt_branch wt_merge_head
                     wt_tip="$(git -C "$wt" rev-parse HEAD 2>/dev/null)"
+                    wt_branch="$(git -C "$wt" symbolic-ref -q HEAD 2>/dev/null || true)"
+                    wt_merge_head="$(git -C "$wt" rev-parse --verify refs/remotes/origin/main 2>/dev/null)"
                     if worktree_is_locked "$wt"; then
                         add_finding "repos" "worktree_needs_review" "Locked worktree $(basename "$wt")" "$wt" \
                             "git worktree lock is set on $wt" "needs_human_judgment" "medium" \
@@ -349,7 +359,7 @@ run_repos_audit() {
                             "Clean tree and ancestor of origin/main at tip $wt_tip" "delete" "high" \
                             "Single --force keeps Git's lock check if the worktree is locked after this audit" \
                             "git worktree remove --force \"$wt\"" "safe-mechanical" "0" "worktree_clean" \
-                            "git worktree remove --force \"$wt\"" "$wt_tip"
+                            "git worktree remove --force \"$wt\"" "$wt_tip" "$wt_tip" "$wt_branch" "refs/remotes/origin/main" "$wt_merge_head"
                     else
                         add_finding "repos" "worktree_needs_review" "Worktree $(basename "$wt") (dirty=$dirty)" "$wt" \
                             "dirty=$dirty, forge_token_set=$([[ -n "$FORGE_TOKEN" ]] && echo yes || echo no)" "needs_human_judgment" "medium" \

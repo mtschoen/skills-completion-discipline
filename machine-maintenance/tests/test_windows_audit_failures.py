@@ -1637,6 +1637,10 @@ def _prepare_worktree_manifest_item(
         "classification": "safe-mechanical",
         "precondition": "worktree_clean",
         "tip_sha": tip_sha,
+        "audited_head": tip_sha,
+        "audited_branch": "",
+        "merge_ref": "refs/remotes/origin/main",
+        "merge_head": tip_sha,
     }
     return item, normalized_key, common_git_dir
 
@@ -2103,8 +2107,8 @@ def test_cp437_locked_worktree_with_non_ascii_repository_is_not_removed(
         "cleanup_code_page": result["cleanup_code_page"] == 437,
         "audit_flags_lock": worktree_kinds == ["worktree_needs_review"],
         "cleanup_exit_code": result["cleanup_exit_code"] == 2,
-        "cleanup_refusal": records[0]["outcome"] == "refused"
-        and "Worktree is locked; refusing removal" in str(records[0]["stderr"]),
+        "cleanup_refusal": records[0]["outcome"] == "skipped_precondition"
+        and "Worktree is locked; re-run the audit" in str(records[0]["stderr"]),
         "worktree_still_present": worktree.is_dir()
         and f"worktree {worktree.as_posix()}" in porcelain.splitlines()
         and "locked" in porcelain,
