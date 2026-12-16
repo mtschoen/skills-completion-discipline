@@ -1,10 +1,11 @@
 """The Python 3.9 floor: mm.py's guard region, the ast gate, and the CLI surface.
 
-Slice 1 of issue 145 builds the scaffold only. These tests pin the three
-mechanical gates the design spec section 5 asks for (guard region, ast floor
-check, ruff py39 target) and the honest stub boundary of the two subcommands:
-``audit`` publishes a report whose every requested section is blocked, and
-``cleanup`` refuses to run until migration slice 3 lands the runner.
+These tests pin the three mechanical gates the design spec section 5 asks for
+(guard region, ast floor check, ruff py39 target) and the honest boundary of the
+two subcommands. Slice 2 of issue 145 implements the Unix audit sections, so
+``audit`` now runs real probes: a probe that cannot run reports blocked and
+never clean, and each selected section publishes a raw payload. ``cleanup``
+still refuses to run until migration slice 3 lands the runner.
 """
 
 from __future__ import annotations
@@ -178,27 +179,33 @@ def test_floor_check_reports_a_clean_tree_and_needs_a_directory(
     assert missing.returncode == 1, missing.stdout + missing.stderr
 
 
-def test_audit_publishes_a_report_whose_sections_are_blocked(
+def test_audit_publishes_report_and_raw_for_the_selected_sections(
     tmp_path: Path,
 ) -> None:
     out_dir = tmp_path / "out"
-    result = _run_shim(tmp_path, "audit", "--output-dir", str(out_dir))
+    result = _run_shim(
+        tmp_path, "audit", "--output-dir", str(out_dir), "--sections", "harness,env"
+    )
     assert result.returncode == 0, result.stderr
-    assert "Audit complete. Findings: 0." in result.stdout
+    assert "Audit complete." in result.stdout
     assert str(out_dir / "report.md") in result.stdout
-    assert json.loads((out_dir / "findings.json").read_text(encoding="utf-8")) == []
+    assert isinstance(
+        json.loads((out_dir / "findings.json").read_text(encoding="utf-8")), list
+    )
     report = (out_dir / "report.md").read_text(encoding="utf-8")
     for heading in REPORT_HEADINGS:
         assert heading in report
+    # Slice 2 runs the Unix sections, so each selected section publishes a raw
+    # payload and an unselected one does not.
+    assert (out_dir / "raw" / "harness.json").is_file()
+    assert (out_dir / "raw" / "env.json").is_file()
+    assert not (out_dir / "raw" / "os.json").exists()
     blocked = report.split("## Blocked or skipped", 1)[1]
-    for section in ("disk", "repos", "processes", "env", "harness", "os"):
-        assert f"[{section}]" in blocked
-    assert "not implemented" in blocked
-    assert "145" in blocked
-    # An unimplemented section publishes no raw payload, so the Summary reads
-    # "not run" instead of claiming a probe that never happened.
-    assert list((out_dir / "raw").iterdir()) == []
-    assert report.count("not run") >= 3
+    # A probe that cannot run with an empty PATH reports blocked, never clean,
+    # and the unimplemented checks stay blocked stubs.
+    assert "[harness] Unix hook validation is not implemented" in blocked
+    assert "git config --global --get-all safe.directory unavailable" in blocked
+    assert "[os] SMART health" not in blocked
 
 
 def test_audit_honors_a_section_selection_and_rejects_an_unknown_one(
@@ -206,16 +213,13 @@ def test_audit_honors_a_section_selection_and_rejects_an_unknown_one(
 ) -> None:
     out_dir = tmp_path / "selected"
     selected = _run_shim(
-        tmp_path, "audit", "-OutputDir", str(out_dir), "-Sections", "disk,repos"
+        tmp_path, "audit", "-OutputDir", str(out_dir), "-Sections", "harness,env"
     )
     assert selected.returncode == 0, selected.stderr
-    blocked = (
-        (out_dir / "report.md")
-        .read_text(encoding="utf-8")
-        .split("## Blocked or skipped", 1)[1]
-    )
-    assert "[disk]" in blocked and "[repos]" in blocked
-    assert "[harness]" not in blocked
+    report = (out_dir / "report.md").read_text(encoding="utf-8")
+    blocked = report.split("## Blocked or skipped", 1)[1]
+    assert "[harness]" in blocked and "[env]" in blocked
+    assert "[disk]" not in blocked and "[os]" not in blocked
     unknown = _run_shim(
         tmp_path, "audit", "--output-dir", str(out_dir), "--sections", "bogus"
     )

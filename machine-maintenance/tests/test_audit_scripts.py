@@ -13,6 +13,7 @@ AUDIT_PS1 = SCRIPTS_DIR / "audit.ps1"
 CLEANUP_PS1 = SCRIPTS_DIR / "cleanup.ps1"
 AUDIT_SH = SCRIPTS_DIR / "audit.sh"
 CLEANUP_SH = SCRIPTS_DIR / "cleanup.sh"
+MM_PY = SCRIPTS_DIR / "mm.py"
 
 REQUIRED_FINDING_KEYS = {
     "kind",
@@ -387,8 +388,9 @@ def test_unix_audit_and_cleanup(tmp_path: Path) -> None:
     out_dir = tmp_path / "unix-audit"
     res = subprocess.run(
         [
-            bash,
-            str(AUDIT_SH),
+            sys.executable,
+            str(MM_PY),
+            "audit",
             "--sections",
             "env,harness",
             "--output-dir",
@@ -400,7 +402,7 @@ def test_unix_audit_and_cleanup(tmp_path: Path) -> None:
         check=False,
         timeout=120,
     )
-    assert res.returncode == 0, f"audit.sh failed: {res.stderr}"
+    assert res.returncode == 0, f"mm.py audit failed: {res.stderr}"
     findings = json.loads((out_dir / "findings.json").read_text(encoding="utf-8"))
     assert isinstance(findings, list)
     for finding in findings:
@@ -458,23 +460,30 @@ def test_unix_audit_and_cleanup(tmp_path: Path) -> None:
     assert not target_file.exists()
 
     # Missing option operands must be rejected instead of looping forever (F14/F31)
-    for script, option in (
-        (CLEANUP_SH, "--manifest"),
-        (CLEANUP_SH, "--output-dir"),
-        (AUDIT_SH, "--output-dir"),
-        (AUDIT_SH, "--sections"),
-        (AUDIT_SH, "--repo-roots"),
-        (AUDIT_SH, "--max-depth"),
-        (AUDIT_SH, "--forge-token"),
-    ):
+    for option in ("--manifest", "--output-dir"):
         bad = subprocess.run(
-            [bash, str(script), option],
+            [bash, str(CLEANUP_SH), option],
             capture_output=True,
             text=True,
             check=False,
             timeout=10,
         )
-        assert bad.returncode != 0, f"{script.name} {option} without operand must fail"
+        assert bad.returncode != 0, f"cleanup.sh {option} without operand must fail"
+    for option in (
+        "--output-dir",
+        "--sections",
+        "--repo-roots",
+        "--max-depth",
+        "--forge-token",
+    ):
+        bad = subprocess.run(
+            [sys.executable, str(MM_PY), "audit", option],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+        assert bad.returncode != 0, f"mm.py audit {option} without operand must fail"
 
     # needs-judgment package caches are refused and the suggested command is printed (F24)
     pip_dir = tmp_path / "pip-cache"
@@ -655,8 +664,9 @@ def _run_worktree_guard_cases(bash: str, tmp_path: Path) -> None:
     repos_out = tmp_path / "repos-audit"
     audit = subprocess.run(
         [
-            bash,
-            str(AUDIT_SH),
+            sys.executable,
+            str(MM_PY),
+            "audit",
             "--sections",
             "repos",
             "--repo-roots",
@@ -669,7 +679,7 @@ def _run_worktree_guard_cases(bash: str, tmp_path: Path) -> None:
         check=False,
         timeout=120,
     )
-    assert audit.returncode == 0, f"audit.sh repos failed: {audit.stderr}"
+    assert audit.returncode == 0, f"mm.py audit repos failed: {audit.stderr}"
     findings = json.loads((repos_out / "findings.json").read_text(encoding="utf-8"))
     merged = {f["path"]: f for f in findings if f["kind"] == "worktree_merged_clean"}
     review = {f["path"]: f for f in findings if f["kind"] == "worktree_needs_review"}

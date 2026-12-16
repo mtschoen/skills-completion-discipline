@@ -1,13 +1,10 @@
 """Command line surface for the Python machine-maintenance implementation.
 
-Slice 1 of issue 145 ships the scaffold only, and both subcommands stay
-honest about it:
+Slice 2 of issue 145 implements the six Unix audit sections:
 
-- ``audit`` publishes the documented artifacts, and because no section probe
-  exists yet every requested section is published as a blocked entry. An
-  unimplemented probe never reports a clean result (design spec section 4),
-  and it publishes no ``raw`` payload either, so the report Summary reads
-  "not run" instead of implying a measurement.
+- ``audit`` publishes the documented artifacts and ``raw`` section payloads on
+  Linux and macOS. Windows section probes stay blocked until migration slice 4
+  so an unimplemented probe never reports a clean result.
 - ``cleanup`` refuses to run at all until migration slice 3 lands
   ``cleanup/runner.py``. A runner with no handlers must not write
   ``cleanup-log.jsonl`` records that read like real cleanup results.
@@ -24,14 +21,15 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from . import findings, locations
+from .sections import SectionResult, disk, env, harness, oshealth, processes, repos
 
 DEFAULT_SECTIONS = ("disk", "repos", "processes", "env", "harness", "os")
 EXIT_OK = 0
 EXIT_ERROR = 1
 
-UNIMPLEMENTED_SECTION = (
-    "Section probe is not implemented yet (issue 145 migration slice 2); "
-    "run scripts/audit.sh or scripts/audit.ps1 for this section"
+WINDOWS_UNIMPLEMENTED = (
+    "Section probe is not implemented for Windows yet (issue 145 migration "
+    "slice 4); run scripts/audit.ps1 for this section"
 )
 UNIMPLEMENTED_CLEANUP = (
     "Error: the Python cleanup runner is not implemented yet (issue 145 "
@@ -104,23 +102,58 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _run_section(
+    name: str, environment: locations.Environment, namespace: argparse.Namespace
+) -> SectionResult:
+    """Dispatch one section by name with its documented flags."""
+    if name == "disk":
+        return disk.run(environment, max_depth=namespace.max_depth)
+    if name == "repos":
+        return repos.run(
+            environment,
+            repo_roots=namespace.repo_roots,
+            forge_token=namespace.forge_token,
+        )
+    if name == "processes":
+        return processes.run(environment)
+    if name == "env":
+        return env.run(environment)
+    if name == "harness":
+        return harness.run(environment)
+    return oshealth.run(environment, skip_elevated=namespace.skip_elevated)
+
+
 def _audit(namespace: argparse.Namespace) -> int:
     try:
         sections = normalize_sections(namespace.sections)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return EXIT_ERROR
-    collected: tuple[findings.Finding, ...] = ()
-    blocked = [
-        findings.section_line(section, UNIMPLEMENTED_SECTION) for section in sections
-    ]
     environment = locations.host_environment()
+    collected: list[findings.Finding] = []
+    clean: list[str] = []
+    blocked: list[str] = []
+    raw: dict[str, object] = {}
+    for section in sections:
+        if environment.os_name == "windows":
+            # Slice 2 implements the Unix sections; the Windows branches arrive
+            # in slice 4, so Windows stays honestly blocked rather than running
+            # Unix probes against Windows paths.
+            blocked.append(findings.section_line(section, WINDOWS_UNIMPLEMENTED))
+            continue
+        result = _run_section(section, environment, namespace)
+        collected.extend(result.findings)
+        clean.extend(findings.section_line(section, line) for line in result.clean)
+        blocked.extend(findings.section_line(section, line) for line in result.blocked)
+        raw[section] = dict(result.raw)
     try:
         paths = findings.publish(
             Path(namespace.output_dir),
             os_name=environment.os_name,
             findings=collected,
+            clean=clean,
             blocked=blocked,
+            raw=raw,
         )
     except OSError as exc:
         print(f"{PUBLISH_FAILED} {exc}", file=sys.stderr)

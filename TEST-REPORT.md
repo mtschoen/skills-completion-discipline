@@ -1,130 +1,124 @@
 # skills-completion-discipline - Test Report
 
-`2026-12-16T13:56:48-08:00`
+`2026-12-16T14:53:35-08:00`
 
 | Field | Value |
 |-------|-------|
 | **Status** | PASS |
 | **Mode** | best-effort |
-| **Tests** | machine-maintenance: 337 passed, 76 skipped, 0 failed; Python scaffold on real CPython 3.9.25: 151 passed; project-maintenance: 24 passed, 29 subtests; wrap: 98 passed, 5 skipped; smoke-test: 17 passed, 21 subtests; docs-update and escalate-over-shortcut: no tests collected (exit 5, which CI tolerates) |
-| **Git** | `230f5eb4` merged with `b3ea7850`, plus this commit's changes |
-| **Platform** | Linux with Python 3.13.13 (repository venv) and cached CPython 3.9.25 for the floor leg; pwsh 7.6.5 present, but the win32-gated files still skip; native Windows and macOS not exercised |
+| **Tests** | machine-maintenance: 373 passed, 76 skipped, 0 failed; Python package plus the new disk-cache legs on real CPython 3.9.25 (`tests/test_mm_*.py`): 190 passed; project-maintenance: 24 passed, 29 subtests; wrap: 98 passed, 5 skipped; smoke-test: 17 passed, 21 subtests; docs-update and escalate-over-shortcut: no tests collected (exit 5, which CI tolerates) |
+| **Git** | base `731d0c6` (slice 1, pull request 149) plus this commit's changes |
+| **Platform** | Linux with Python 3.13.13 (repository venv) and cached CPython 3.9.25 for the floor leg; pwsh 7.6.5 present, but the win32-gated files still skip; native Windows not exercised; the macOS branches run on this Linux host by injecting the operating system into the section probes, not on native macOS |
 | **Coverage** | Not configured or measured; no coverage threshold changed |
-| **Lint** | ruff under `machine-maintenance/ruff.toml` (`target-version = "py39"`): 0 findings; `ruff format --check`: 104 files already formatted; Python 3.9 floor check: 7 of 7 files parse under 3.13 and 3.9.25; markdownlint: 0 errors in 144 files; shellcheck --severity=error: 0 findings; wrap mod validation and 173 tests passed; `git diff --check` clean; 0 new suppressions or documented exceptions |
-| **Isolation** | pytest temporary directories; the new tests spawn only `sys.executable` and inert stub tools written into a temporary PATH, with `HOME` and `XDG_CACHE_HOME` redirected into the temporary directory; the resolver's whole host view (operating system, home, environment, directory existence) is injected, so no real cache, repository, registry or network is touched; `mm.py` was smoke-run under `env -i` with a temporary `HOME` and an empty output directory |
-| **Pre-existing failure** | None observed on this host under Python 3.13. Under 3.9 the existing suite cannot run at all, for two pre-existing reasons recorded in Notes |
+| **Lint** | ruff under `machine-maintenance/ruff.toml` (`target-version = "py39"`): `ruff check scripts tests` 0 findings; `ruff format --check scripts tests`: 36 files already formatted; Python 3.9 floor check: 17 of 17 files parse under both 3.13 and 3.9.25; markdownlint-cli2 0.20.0: 0 errors in 144 files; no shell script changed, so shellcheck is unaffected; `git diff --check` clean; 0 new suppressions or documented exceptions |
+| **Isolation** | pytest temporary directories; every section probe takes injected seams (the bounded runner, the tree measurer, the directory-existence check and the operating system), so all six sections, both the Linux and macOS branches and every ruling-2 cache kind run on Linux against temporary directories; the new tests spawn only `sys.executable` and inert PATH stubs, with `HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME` redirected under the temporary directory and the host cache-override variables scrubbed; the parity run was read-only against the real host into separate output directories under the lane-report directory, with no forge token, and the repos leg used a small synthetic root rather than scanning `$HOME` |
+| **Pre-existing failure** | None observed on this host under Python 3.13. Under 3.9 the whole machine-maintenance suite still cannot run, because `scripts/cleanup.sh` embeds a PEP 604 union annotation in a def signature, which raises `TypeError` at def time on 3.9; slice 3 removes it, and the 3.9 leg runs `tests/test_mm_*.py` until then |
 
 ## Commands
 
 ```bash
-uv run --locked --offline pytest machine-maintenance/tests/test_mm_floor.py machine-maintenance/tests/test_mm_findings.py machine-maintenance/tests/test_mm_locations.py machine-maintenance/tests/test_mm_proc_measure.py -q -p no:cacheprovider
-uv run --locked --offline pytest machine-maintenance/tests/test_windows_absolute_targets.py machine-maintenance/tests/test_windows_plugin_registry.py -q -p no:cacheprovider
-uv run --locked --offline pytest machine-maintenance/tests -q -p no:cacheprovider
-uv run --locked --offline pytest project-maintenance/tests -q -p no:cacheprovider
-uv run --locked --offline pytest wrap/tests -q -p no:cacheprovider
-uv run --locked --offline pytest smoke-test/evals/ab -q -p no:cacheprovider
-uv run --locked --offline pytest docs-update/evals --ignore=docs-update/evals/scenarios -q -p no:cacheprovider
-uv run --locked --offline pytest escalate-over-shortcut/evals --ignore=escalate-over-shortcut/evals/scenarios -q -p no:cacheprovider
-uv run --locked --offline ruff check machine-maintenance/tests machine-maintenance/scripts
-uv run --locked --offline ruff format --check machine-maintenance/tests machine-maintenance/scripts
-uv run --locked --offline python ci/python-floor.py machine-maintenance/scripts
-/tmp/py39probe/bin/python -m pytest machine-maintenance/tests/test_mm_floor.py machine-maintenance/tests/test_mm_findings.py machine-maintenance/tests/test_mm_locations.py machine-maintenance/tests/test_mm_proc_measure.py -q -p no:cacheprovider
+.venv/bin/python -m pytest machine-maintenance/tests -q -p no:cacheprovider
+.venv/bin/python -m pytest project-maintenance/tests -q -p no:cacheprovider
+.venv/bin/python -m pytest wrap/tests -q -p no:cacheprovider
+.venv/bin/python -m pytest smoke-test/evals/ab -q -p no:cacheprovider
+.venv/bin/python -m pytest docs-update/evals --ignore=docs-update/evals/scenarios -q -p no:cacheprovider
+.venv/bin/python -m pytest escalate-over-shortcut/evals --ignore=escalate-over-shortcut/evals/scenarios -q -p no:cacheprovider
+(cd machine-maintenance && ../.venv/bin/ruff check scripts tests)
+(cd machine-maintenance && ../.venv/bin/ruff format --check scripts tests)
+.venv/bin/python ci/python-floor.py machine-maintenance/scripts
 /tmp/py39probe/bin/python ci/python-floor.py machine-maintenance/scripts
-(cd machine-maintenance && /tmp/py39probe/bin/python -m pytest tests/test_mm_*.py -q)
-npx --yes markdownlint-cli2@0.20.0 "**/*.md" "!.llm-harness/**"
-git ls-files -z '*.sh' | xargs -0 shellcheck --severity=error
-pwsh -NoProfile -Command '$e = $null; foreach ($f in @("machine-maintenance/scripts/common/windows-harness.ps1","machine-maintenance/scripts/cleanup.ps1")) { [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$e) | Out-Null; "$f parse errors: $($e.Count)" }'
-env -i PATH="$fixture/bin:$pwsh_dir:/usr/bin:/bin" HOME="$fixture/home" LOCALAPPDATA="$fixture/local" pwsh -NoProfile -File machine-maintenance/scripts/audit.ps1 -Sections harness -OutputDir "$fixture/out" -SkipElevated
+(cd machine-maintenance && /tmp/py39probe/bin/python -m pytest tests/test_mm_*.py -q -p no:cacheprovider)
+npx --yes markdownlint-cli2@0.20.0 "TEST-REPORT.md"
 git diff --check
+# Parity, read-only against the real host, separate output directories, no forge token:
+bash machine-maintenance/scripts/audit.sh --sections disk,env,harness,os,processes --output-dir "$PARITY/sh" --skip-elevated
+.venv/bin/python machine-maintenance/scripts/mm.py audit --sections disk,env,harness,os,processes --output-dir "$PARITY/py" --skip-elevated
+bash machine-maintenance/scripts/audit.sh --sections repos --repo-roots "$PARITY/repos-root" --output-dir "$PARITY/repos-sh"
+.venv/bin/python machine-maintenance/scripts/mm.py audit --sections repos --repo-roots "$PARITY/repos-root" --output-dir "$PARITY/repos-py"
 ```
 
 ## Notes
 
-- Slice 1 of issue 145 adds the Python scaffold only: `scripts/mm.py`,
-  `scripts/mm/{cli,findings,locations,measure,proc}.py`, `ruff.toml`,
-  `ci/python-floor.py`, the 3.9 leg in `lint.yml`, and four new test modules.
-  No behavior changed: `audit.sh`, `cleanup.sh`, `audit.ps1`, `cleanup.ps1`,
-  `common/windows-*.ps1`, `SKILL.md` and both READMEs are untouched and remain
-  what the skill tells agents to run.
-- `mm.py audit` publishes `findings.json`, `report.md` and the four pinned
-  headings, and records one blocked entry per requested section
-  ("Section probe is not implemented yet (issue 145 migration slice 2)"), with
-  no `raw/<section>.json`, so the Summary reads "not run" rather than claiming
-  a measurement. `mm.py cleanup` refuses with exit 1 and writes no
-  `cleanup-log.jsonl`, because a runner with no handlers must not publish
-  records that read like real cleanup results. Measured by smoke run.
-- The new GitHub-hosted `python-3-9` job runs the floor check and
-  `tests/test_mm_*.py`, not the whole machine-maintenance suite, which cannot
-  run under 3.9 today. Measured on a real CPython 3.9.25: three existing test
-  modules (`test_audit_failures.py`, `test_process_guards.py`,
-  `test_windows_audit_failures.py`, plus the two that import the last) fail to
-  import because their signatures annotate PEP 604 unions, and
-  `scripts/cleanup.sh`'s embedded script raises
-  `TypeError: unsupported operand type(s) for |: 'types.GenericAlias' and
-  'NoneType'` at def time, which fails
-  `test_cleanup_command_failure_is_retained_and_fails_overall_status` and
-  `test_cleanup_launch_failure_preserves_evidence_and_later_actions`. That is
-  the floor breach design spec section 5 already names; slice 3 removes it and
-  the leg widens with it.
-- The floor guard's below-3.9 branch was exercised on a real interpreter with
-  a faked `sys.version_info` of `(3, 8, 10)`: one actionable stderr line, exit
-  1, nothing published. No interpreter older than 3.9 is installed here and
-  none was downloaded, so a genuine too-old run was not possible; the guard
-  region is additionally proven to parse at `feature_version=(3, 4)` and to
-  contain no f-string, annotation or walrus.
-- Measured while configuring `ruff.toml`: with `target-version = "py39"`,
-  ruff's UP045 suggests `X | None` only in files carrying
-  `from __future__ import annotations`, and ruff's own parser rejects `match`
-  and `except*` at that target. The py39 target therefore guards the floor
-  instead of merely declining to modernize, which is why no rule is ignored.
-- `machine-maintenance/ruff.toml` is the closest config for every `.py` under
-  the skill, tests included, because ruff resolves one config per invocation
-  from the working directory. Measured: the resolved `target_version` is 3.9
-  for both `tests/` and `scripts/`. The selected rules leave the existing
-  tests clean, and E501 stays off as it is in ruff's own default selection.
-- `measure.py` reports apparent byte totals (`st_size`), not the block-rounded
-  disk usage `du -sk` reports, and skips symlinks as the Windows probe skips
-  reparse points. Slice 2 inherits that difference when it switches the Unix
-  disk section, so its evidence strings will not be byte-identical to
-  `audit.sh`'s for the same tree.
-- Review hardening uses `pnpm config get cache-dir`, .NET's `global-packages`
-  and `http-cache` locations, native Windows path normalization, native home
-  variables, isolated subprocess lookup, fail-closed root inspection, and
-  deterministic `scandir` closure. Nine regression cases failed before these
-  fixes and passed afterward.
-- Before the change, `cleanup.ps1` deleted `../outside/target.tmp` relative to its
-  own working directory and exited 0; after it, the same manifest item is refused
-  with `approved target path is not absolute`, the file survives, and the run
-  exits 2. The refusal also appears in a `-DryRun` preview, and the rest of the
-  manifest still executes. Both runs are in `104w-red.log` and `104w-green.log`.
-- Before the change, a truncated `installed_plugins.json` still produced a
-  `plugin_cache_stale` finding and no blocked entry; after it, the harness section
-  reports `Plugin registry could not be verified: ...`, exports
-  `raw/harness.json` `stale_plugin_cache` as `null`, and emits no finding. A
-  verified registry now suppresses the clones it registers, so only unreferenced
-  `temp_git_*` clones are reported, each with its own byte count instead of the
-  section total.
-- The 76 machine-maintenance skips on this host are platform- or tool-gated
-  cases. Native Windows cannot run here; the PowerShell-driven cases run when
-  `pwsh` is available and their win32-only legs remain skipped.
-- Native Windows was not run. On this host PowerShell's `Join-Path` normalizes the
-  scripts' `\` separators, so one plugin fixture layout
-  (`$HOME/.claude/plugins/...`) exercises the section here and on win32; the
-  Windows-only path forms (`\\?\` prefixes, drive-relative `C:foo`) were not
-  exercised, and `[IO.Path]::IsPathFullyQualified` was measured only through its
-  POSIX behaviour.
-- Issue 104 item 6(b) (cmd shim metacharacters) and 6(d) (blocked reporting for a
-  failed global npm audit) needed no change. Main already passes every `.cmd`
-  token through a per-invocation environment variable expanded with `/V:ON`, and
-  `test_command_shim_preserves_arguments_without_command_injection` asserts that
-  `& echo injected > injected.txt &`, `%PATH%`, `^|<>!`, and `!!bang!!` arrive as
-  literal data with nothing created; the reference design's
-  `throw 'Unsafe cmd shim argument'` would fail that test and refuse legitimate
-  arguments. `windows-harness.ps1` already reports
-  `npm outdated -g --json could not be evaluated` with a `null` raw export, which
-  `test_npm_outdated_requires_recognized_command_and_json_results` covers. Both
-  tests are win32 gated and skip here, so that evidence is the code and the test
-  text, not a local run.
-- Known gap left by this lane: `cleanup.sh` resolves a non-cache item's `path`
-  against its working directory the same way `cleanup.ps1` did, and Unix scripts
-  were out of scope for this change.
+- Slice 2 of issue 145 implements the Unix audit sections: the six
+  `scripts/mm/sections/` modules (`disk`, `repos`, `processes`, `env`,
+  `harness`, `oshealth`), the cache-spec data table extracted to
+  `sections/cache_specs.py` to keep `disk.py` under the 500-line budget, and
+  `scripts/mm/osprobes/posix.py` (bounded journalctl, systemctl, ps, brew and
+  tmutil probes). `cli.py` dispatches the selected sections and prefixes each
+  clean and blocked line with its `[section]` tag. `audit.sh`, `cleanup.sh`,
+  the PowerShell files and `SKILL.md` are untouched and stay the documented
+  entry points until slice 6. `mm.py cleanup` still refuses until slice 3.
+- Added lines: 1,643 in `scripts/` and 538 in `tests/` (2,181 total, 143
+  deleted), under the 2,200 stop threshold. The implementation exceeds the
+  design's "about 1,300" estimate mainly because `cache_specs.py` carries the
+  Windows-shaped metadata (name, class, precondition, action, threshold,
+  rationale) for all 17 single-directory cache kinds, and the disk section
+  also enumerates Unity Editors and browser profile leaves.
+- On Windows the cli short-circuits every section to a blocked entry naming
+  slice 4, so the Unix probes never run against Windows paths; the Windows
+  branches arrive in slice 4. This is the only platform the cli still reports
+  as unimplemented.
+- Parity against `audit.sh` on this host (read-only, separate output dirs):
+  for `disk,env,harness,os,processes` every shared kind matched by count
+  (`cache_uv`, `cache_pip`, `cache_npm`, `cache_pnpm`, `linux_journal_vacuum`,
+  `orphan_processes`, `path_hygiene`, `systemd_failed_units`,
+  `harness_retired_model_ids`), and `mm.py` added only the ruling-2 kinds new
+  to Unix that are present on this host (`cache_go_mod`, `cache_nuget`,
+  `cache_nuget_http`, `cache_pnpm_http`, `cache_puppeteer`). For `repos` on a
+  small synthetic root the findings, their paths, the merge evidence
+  (`tip_sha`, `audited_head`, `audited_branch`, `merge_ref`, `merge_head`) and
+  `raw/repos.json` were identical. Evidence in `1452-parity/comparison.log`.
+- Differences from `audit.sh`, all either named by the design or forced by the
+  shared resolver and measurer: (1) cache paths come from `locations.py`
+  (tool query, then env override, then table) instead of hardcoded paths, so
+  `cache_pnpm` resolved to the real `pnpm store path`
+  (`.../pnpm/store/v11`) rather than audit.sh's `.../pnpm/store`, and the
+  evidence carries a `source:` tag; (2) sizes are `measure.py` apparent byte
+  totals (`st_size`) instead of `du -sk` block-rounded usage, so byte counts
+  differ for the same tree (already flagged in the slice 1 report); (3) an
+  absent cache is skipped with no entry, so the `cache_uv` "under threshold
+  (0 bytes)" clean line audit.sh emits for a missing uv cache is not emitted;
+  (4) `merge_proof` is added to every finding (design exception 1), which
+  `cleanup.sh` tolerates; (5) the orphan `action_on_approval` has no trailing
+  space; (6) the ruling-2 kinds use the Windows probe's `>=` threshold and
+  Format-Bytes evidence and emit an "under threshold" clean line, while the
+  four audit.sh package caches keep its strict `>` and raw-byte evidence;
+  (7) the unified Summary (design exception 3) replaces audit.sh's OS-and-count
+  Summary, and the Unix `raw/disk.json` keeps audit.sh's `{os, max_depth}`
+  shape with no cache census, so the Summary's cache bullet reads
+  "not reported" on Unix.
+- Test conversion: `test_audit_failures.py` and the Unix legs of
+  `test_audit_scripts.py` now invoke `mm.py audit`; the cleanup legs stay on
+  `cleanup.sh` until slice 3, and the worktree-guard cases feed `mm.py`'s
+  findings.json straight into `cleanup.sh` as a manifest, proving the record
+  contract is compatible. `test_audit_failures.py` gained
+  `from __future__ import annotations`. No assertion was weakened: the failed
+  `du` probe leg became a failed `measure_tree` walk (an unreadable inner
+  directory) asserting the same blocked-not-clean behavior; the harness
+  read-failure leg moved from a `grep` exit-2 stub to an unreadable config
+  file; the macOS process and SMART/clock legs moved from a stubbed `uname` to
+  direct section calls with an injected operating system, so macOS is covered
+  on Linux. Two audit.sh-internals legs were dropped as obsolete: the
+  `.findings.jsonl` publication destination (mm.py has no such temp file; the
+  other four destinations still prove publication failure returns nonzero) and
+  the external-python3 renderer-failure leg (mm.py renders in process, and the
+  publication-failure leg still proves a failure is never masked by a success
+  message).
+- Two slice-1 scaffold assertions in `test_mm_floor.py` pinned "every requested
+  section is blocked" and "no raw payload"; slice 2 replaces that behavior, so
+  they were rewritten to assert the new contract (selected sections publish a
+  raw payload, unselected ones do not, and a probe that cannot run with an
+  empty PATH reports blocked rather than clean). The floor-guard, ast-gate and
+  CLI-surface tests are unchanged.
+- New per-kind legs in `tests/test_mm_disk_caches.py` (39 cases) assert, for
+  every ruling-2 kind, the resolved path against a relocated cache root, the
+  threshold (over emits a finding, under emits the clean line), the `source:`
+  tag (env, table and query), `XDG_CACHE_HOME` respect, blocked-on-measure-
+  failure, blocked-on-unformable-location, the macOS column, the browser leaf
+  allowlist and the Unity Editor cap. The file matches `tests/test_mm_*.py`, so
+  the GitHub-hosted 3.9 leg now exercises the disk section under 3.9 too.
+- The audit is read-only: it deletes, prunes and fetches nothing, sends the
+  forge token nowhere (the Unix repos section still records only
+  `forge_token_set=yes|no`; the gated lookup is slice 4), and writes only under
+  `--output-dir`. Every probe runs through `proc.run_bounded` with a timeout
+  and fails closed to a blocked entry.

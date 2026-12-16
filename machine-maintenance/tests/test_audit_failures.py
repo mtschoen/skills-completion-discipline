@@ -1,4 +1,6 @@
 # Unix behavior matrix shares controlled command fixtures in one module.
+from __future__ import annotations
+
 import json
 import os
 import shutil
@@ -7,11 +9,37 @@ import sys
 from pathlib import Path
 
 import pytest
+from mm import locations
+from mm.sections import oshealth, processes
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
-AUDIT_SH = SKILL_DIR / "scripts" / "audit.sh"
+MM_PY = SKILL_DIR / "scripts" / "mm.py"
 PROCESS_TIMEOUT = int(os.environ.get("MACHINE_MAINTENANCE_TEST_TIMEOUT", "120"))
 BASE_COMMANDS = ("awk", "du", "head", "mkdir", "rm", "sed", "tr", "wc")
+
+# Cache-location overrides the resolver honors. They are scrubbed from the audit
+# environment so a value leaked from the host cannot point a probe at a real
+# cache outside the temporary home, and XDG bases are pinned under it.
+CACHE_ENV_VARS = (
+    "UV_CACHE_DIR",
+    "PIP_CACHE_DIR",
+    "npm_config_cache",
+    "PNPM_HOME",
+    "pnpm_config_cache_dir",
+    "YARN_CACHE_FOLDER",
+    "GOCACHE",
+    "GOMODCACHE",
+    "GOPATH",
+    "NUGET_PACKAGES",
+    "NUGET_HTTP_CACHE_PATH",
+    "CARGO_HOME",
+    "RUSTUP_HOME",
+    "ASSETSTORE_CACHE_PATH",
+    "__GL_SHADER_DISK_CACHE_PATH",
+    "PUPPETEER_CACHE_DIR",
+    "XDG_CACHE_HOME",
+    "XDG_DATA_HOME",
+)
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="Unix audit execution runs on Linux/macOS"
@@ -47,15 +75,22 @@ def _run_audit(
     path: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     environment = {
-        **os.environ,
-        "HOME": str(home),
-        "GIT_CONFIG_NOSYSTEM": "1",
-        "PATH": str(command_dir) if path is None else path,
+        key: value for key, value in os.environ.items() if key not in CACHE_ENV_VARS
     }
+    environment.update(
+        {
+            "HOME": str(home),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "PATH": str(command_dir) if path is None else path,
+            "XDG_CACHE_HOME": str(home / ".cache"),
+            "XDG_DATA_HOME": str(home / ".local" / "share"),
+        }
+    )
     return subprocess.run(
         [
-            shutil.which("bash") or "/bin/bash",
-            str(AUDIT_SH),
+            sys.executable,
+            str(MM_PY),
+            "audit",
             "--sections",
             sections,
             "--output-dir",
@@ -190,32 +225,41 @@ def test_journal_usage_requires_recognized_successful_output(
     )
 
 
-@pytest.mark.parametrize(
-    ("du_body", "category"),
-    [
-        pytest.param("exit 2", "blocked", id="failure-issue-40"),
-        pytest.param("exit 0", "blocked", id="empty-output-issue-40"),
-        pytest.param("printf '%s\t%s\n' 4 \"$3\"", "clean", id="success-control"),
-    ],
+@pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0,
+    reason="a failed tree walk needs POSIX permissions and a non-root caller",
 )
-def test_failed_du_probe_is_blocked_instead_of_zero_bytes(
-    tmp_path: Path, du_body: str, category: str
+@pytest.mark.parametrize("category", ["blocked", "clean"])
+def test_failed_disk_measure_is_blocked_instead_of_zero_bytes(
+    tmp_path: Path, category: str
 ) -> None:
+    # measure.py replaces `du -sk`: a walk that raises reports blocked and never
+    # a zero-byte clean claim. An unreadable inner directory makes it raise.
     command_dir = _command_directory(tmp_path)
-    (command_dir / "du").unlink()
-    _write_command(command_dir, "du", du_body)
-    (tmp_path / ".cache" / "uv").mkdir(parents=True)
-
-    result = _run_audit(tmp_path / "out", "disk", command_dir, tmp_path)
+    uv_cache = tmp_path / ".cache" / "uv"
+    uv_cache.mkdir(parents=True)
+    locked = uv_cache / "locked"
+    if category == "blocked":
+        locked.mkdir()
+        (locked / "blob.bin").write_bytes(b"x" * 10)
+        locked.chmod(0o000)
+    else:
+        (uv_cache / "blob.bin").write_bytes(b"x" * 4096)
+    try:
+        result = _run_audit(tmp_path / "out", "disk", command_dir, tmp_path)
+    finally:
+        if category == "blocked":
+            locked.chmod(0o755)
 
     assert result.returncode == 0, result.stderr
     clean, blocked, _findings = _report_categories(tmp_path / "out")
+    uv_blocked = f"could not measure {uv_cache}"
     if category == "blocked":
-        assert "du -sk" in blocked
-        assert "uv cache" not in clean
+        assert uv_blocked in blocked
+        assert "uv cache under threshold" not in clean
     else:
         assert "uv cache under threshold (4096 bytes)" in clean
-        assert "du -sk" not in blocked
+        assert uv_blocked not in blocked
 
 
 @pytest.mark.parametrize(
@@ -382,32 +426,32 @@ def test_path_hygiene_preserves_empty_and_relative_entries(
 
 
 @pytest.mark.parametrize(
-    ("config_text", "grep_status", "category", "needle"),
+    ("config_text", "unreadable", "category", "needle"),
     [
         pytest.param(
             None,
-            1,
+            False,
             "blocked",
             "No supported harness model config files",
             id="no-configs-issue-27",
         ),
         pytest.param(
             '{"model":"sonnet"}\n',
-            1,
+            False,
             "clean",
             "No retired model IDs",
             id="inspected-clean-config",
         ),
         pytest.param(
             '{"model":"terra"}\n',
-            0,
+            False,
             "finding",
             "harness_retired_model_ids",
             id="retired-model",
         ),
         pytest.param(
             '{"model":"sonnet"}\n',
-            2,
+            True,
             "blocked",
             "Failed to inspect model IDs",
             id="failed-read-issue-27",
@@ -417,19 +461,24 @@ def test_path_hygiene_preserves_empty_and_relative_entries(
 def test_harness_reports_scan_scope_and_unevaluated_checks(
     tmp_path: Path,
     config_text: str | None,
-    grep_status: int,
+    unreadable: bool,
     category: str,
     needle: str,
 ) -> None:
+    if unreadable and (sys.platform == "win32" or os.geteuid() == 0):
+        pytest.skip("an unreadable config needs POSIX permissions and non-root")
     command_dir = _command_directory(tmp_path)
-    (command_dir / "basename").symlink_to(shutil.which("basename"))
-    _write_command(command_dir, "grep", f"exit {grep_status}")
     config_path = tmp_path / ".config" / "opencode" / "opencode.json"
     if config_text is not None:
         config_path.parent.mkdir(parents=True)
         config_path.write_text(config_text, encoding="utf-8")
-
-    result = _run_audit(tmp_path / "out", "harness", command_dir, tmp_path)
+        if unreadable:
+            config_path.chmod(0o000)
+    try:
+        result = _run_audit(tmp_path / "out", "harness", command_dir, tmp_path)
+    finally:
+        if unreadable:
+            config_path.chmod(0o644)
 
     assert result.returncode == 0, result.stderr
     _assert_check_category(
@@ -447,55 +496,49 @@ def test_harness_reports_scan_scope_and_unevaluated_checks(
     assert "Unix stale-project evaluation is not implemented" in blocked
 
 
-def test_macos_process_probes_do_not_claim_unimplemented_health(
-    tmp_path: Path,
-) -> None:
-    command_dir = _command_directory(tmp_path)
-    _write_command(command_dir, "uname", "printf '%s\\n' Darwin")
-    _write_command(command_dir, "launchctl", "exit 0")
-    _write_command(command_dir, "lsof", "exit 0")
-
-    result = _run_audit(tmp_path / "out", "processes", command_dir, tmp_path)
-
-    assert result.returncode == 0, result.stderr
-    clean, blocked, findings = _report_categories(tmp_path / "out")
+def test_macos_process_probes_do_not_claim_unimplemented_health() -> None:
+    # The operating system is injected, so the macOS branch runs on a Linux
+    # host: launch-agent and listener health stay blocked stubs, never clean.
+    environment = locations.Environment(
+        os_name="macos", home="/Users/me", variables={"HOME": "/Users/me"}
+    )
+    result = processes.run(environment)
+    blocked = "\n".join(result.blocked)
+    clean = "\n".join(result.clean)
     assert "launch-agent health is not evaluated" in blocked
     assert "listener health is not evaluated" in blocked
     assert "Checked launchctl list" not in clean
-    assert not findings
+    assert not result.findings
 
 
-@pytest.mark.parametrize("operating_system", ["Linux", "Darwin"])
-def test_unix_smart_and_clock_health_are_explicitly_unimplemented(
-    tmp_path: Path, operating_system: str
-) -> None:
-    command_dir = _command_directory(tmp_path)
-    _write_command(command_dir, "uname", f"printf '%s\\n' {operating_system}")
-
-    result = _run_audit(tmp_path / "out", "os", command_dir, tmp_path)
-
-    assert result.returncode == 0, result.stderr
-    clean, blocked, findings = _report_categories(tmp_path / "out")
+@pytest.mark.parametrize("os_name", ["linux", "macos"])
+def test_unix_smart_and_clock_health_are_explicitly_unimplemented(os_name: str) -> None:
+    # The operating system and the reboot-flag existence are injected, so both
+    # Unix platforms and both reboot states are covered without reading the host.
+    environment = locations.Environment(
+        os_name=os_name, home="/home/me", variables={"HOME": "/home/me"}
+    )
+    absent = oshealth.run(environment, file_exists=lambda path: False)
+    blocked = "\n".join(absent.blocked)
+    clean = "\n".join(absent.clean)
     assert "SMART health evaluation is not implemented" in blocked
     assert "Clock health evaluation is not implemented" in blocked
     assert "Checked diskutil info" not in clean
     assert "network time sync" not in clean
-    if operating_system == "Linux":
-        reboot_findings = [
-            item for item in findings if item["kind"] == "os_pending_reboot"
-        ]
-        assert bool(reboot_findings) != (
-            "[os] No /var/run/reboot-required flag present" in clean
-        )
+    if os_name == "linux":
+        assert not [f for f in absent.findings if f.kind == "os_pending_reboot"]
+        assert "No /var/run/reboot-required flag present" in clean
+        present = oshealth.run(environment, file_exists=lambda path: True)
+        assert [f for f in present.findings if f.kind == "os_pending_reboot"]
+        assert not present.clean
     else:
-        assert not findings
+        assert not absent.findings
 
 
 @pytest.mark.parametrize(
     "destination",
     [
         "output-file",
-        ".findings.jsonl",
         "findings.json",
         "report.md",
         "raw/env.json",
@@ -518,34 +561,6 @@ def test_audit_publication_failures_return_nonzero_without_success_message(
     assert result.returncode != 0
     assert "Audit complete" not in result.stdout
     assert result.stderr
-
-
-def test_audit_renderer_failure_is_not_masked_by_later_report_writes(
-    tmp_path: Path,
-) -> None:
-    command_dir = _command_directory(tmp_path)
-    (command_dir / "python3").unlink()
-    _write_command(
-        command_dir,
-        "python3",
-        f'if [ "$1" = - ]; then\n'
-        f"printf '%s\\n' 'simulated renderer failure' >&2\n"
-        f"exit 1\n"
-        f"fi\n"
-        f'exec "{sys.executable}" "$@"',
-    )
-
-    result = _run_audit(
-        tmp_path / "out",
-        "env",
-        command_dir,
-        tmp_path,
-        path=f"{command_dir}:{tmp_path / 'missing-bin'}",
-    )
-
-    assert result.returncode != 0
-    assert "Audit complete" not in result.stdout
-    assert "simulated renderer failure" in result.stderr
 
 
 def test_audit_successful_publication_control(tmp_path: Path) -> None:
