@@ -77,7 +77,7 @@ An unattended link runs to its stopping point without waiting on the owner:
 - It never calls the question widget and never ends a turn with a question. Owner questions it cannot ask become `owner-decision` items at wrap (see Owner questions at wrap).
 - On a reversible choice it takes the conventional default, records the choice and its reason under Done this link, and files the matching question so the owner can overturn it.
 - It parks irreversible or owner-only steps in Next steps and moves on to the next step. These include merging to a protected branch, closing issues or PRs, force-pushing, deleting branches, and anything sent to an outside person or service. An inherited ruling that approves that specific action unparks it.
-- It still stops at a permission prompt, which no wording can prevent. An unattended successor is always started in `auto` permission mode (see Successor permission mode).
+- It still stops at a permission prompt, which no wording can prevent. An unattended Claude Code successor is always started in `auto` permission mode (see Successor permission mode).
 
 ## Wide chains
 
@@ -187,7 +187,7 @@ as link <n+2>.
 
 ### Automatic launch
 
-Automatic launch is the rule. After cleanup and before Phase 4's final lines, the wrap starts the successor itself whenever every gate below passes, whether the handoff is attended or unattended, and prints no launch command. Attendance changes how the successor behaves, never how it is started. The successor is always a visible interactive session, never a background one (`claude --bg`). A wrap the owner asked to run without chaining launches nothing.
+Automatic launch is the rule. After cleanup and before Phase 4's final lines, the wrap starts the successor itself whenever every gate below passes, whether the handoff is attended or unattended, and prints no launch command. Attendance changes how the successor behaves, never how it is started. An automatically launched Claude Code successor is always a visible interactive session, never a background one (`claude --bg`). A wrap the owner asked to run without chaining launches nothing.
 
 Check the gates in order. The first one that fails ends the launch step: write the handoff as `launch: owner-started` with that `not_started_reason`, then follow Printed command for the selected harness under `Not auto-started: <reason>`.
 
@@ -206,13 +206,13 @@ Pick by what this session can open; the first match wins.
 
 When the signals are ambiguous, use tmux: a tmux session the owner has to attach to is harmless, and a window opened on a desktop nobody is sitting at is invisible.
 
-Every automatic launch forwards the successor's chosen model and its permission mode (see Successor permission mode). Both forms read the prompt from the `.resume-prompt.txt` file described under Printed command, so write that file first.
+Every automatic Claude Code launch forwards the successor's chosen model and its permission mode (see Successor permission mode). Both forms read the prompt from the `.resume-prompt.txt` file described under Printed command, so write that file first.
 
 ### Successor permission mode
 
 `<successor mode>` in the launch commands below is defined here once:
 
-- **Unattended successor (`attendance: unattended` in the new handoff):** always `auto`, whatever mode this session runs in. In every launch form, including the printed command, the successor starts with `--permission-mode auto` (or the launcher's mode parameter set to `auto`).
+- **Unattended Claude Code successor (`attendance: unattended` in the new handoff):** always `auto`, whatever mode this session runs in. In every Claude Code launch form, including the printed command, the successor starts with `--permission-mode auto` (or the launcher's mode parameter set to `auto`).
 - **Attended successor:** this session's actual mode, read from its transcript, never guessed. The newest `permission-mode` record in `<Claude config dir, default ~/.claude>/projects/*/<CLAUDE_CODE_SESSION_ID>.jsonl` is the mode, skipping `plan`: plan is transient and is never forwarded. Records look like `{"type":"permission-mode","permissionMode":"auto","sessionId":"..."}`. From the Bash tool:
 
   ```text
