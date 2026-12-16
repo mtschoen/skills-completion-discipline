@@ -8,9 +8,22 @@ function Test-SquashMergedTip {
         [Parameter(Mandatory)][string]$ForgeToken,
         [string]$TrustedForgeBaseUrl = ''
     )
-    if ($TrustedForgeBaseUrl -notmatch '^https://[^/]+$') {
+    # The token may only travel to the exact configured origin. The character
+    # gate rejects a base that parses to a host other than the one it reads as
+    # (userinfo, an encoded slash, a backslash, a path, a query, a fragment) and
+    # anchors absolutely, because `$` also matches before a trailing newline. The
+    # URI gate then rejects anything that is not a parsable exact HTTPS origin,
+    # so an unparsable or non-https setting fails closed and sends no token.
+    $trustedForge = $null
+    if ($TrustedForgeBaseUrl -notmatch '\Ahttps://[^/\s\\?#@]+\z' -or
+        -not [Uri]::TryCreate($TrustedForgeBaseUrl, [UriKind]::Absolute, [ref]$trustedForge) -or
+        $trustedForge.Scheme -ne 'https' -or $trustedForge.UserInfo -or
+        $trustedForge.AbsolutePath -ne '/' -or $trustedForge.Query -or
+        $trustedForge.Fragment -or -not $trustedForge.Host) {
         throw 'A trusted HTTPS forge base URL is required'
     }
+    # Build the request from the parsed authority, never from the raw setting.
+    $forgeAuthority = $trustedForge.GetLeftPart([UriPartial]::Authority)
     $remoteUrl = (& git -C $RepoPath remote get-url origin 2>$null)
     if ($LASTEXITCODE -ne 0 -or $remoteUrl -notmatch '^(?:(?:https?|ssh)://[^/]+/|[^@/:]+@[^/:]+:)(?<owner>[\w.-]+)/(?<repository>[\w.-]+?)(?:\.git)?$') {
         throw 'Could not derive the forge repository from origin'
@@ -42,7 +55,7 @@ function Test-SquashMergedTip {
     $headers = @{ Authorization = "token $ForgeToken" }
     $verificationFailure = $null
     for ($page = 1; ; $page++) {
-        $apiUrl = "$TrustedForgeBaseUrl/api/v1/repos/$owner/$repository/pulls?state=closed&limit=50&page=$page"
+        $apiUrl = "$forgeAuthority/api/v1/repos/$owner/$repository/pulls?state=closed&limit=50&page=$page"
         try {
             $pullRequests = Invoke-RestMethod -Uri $apiUrl -Headers $headers -Method Get -TimeoutSec 10 -MaximumRedirection 0 -ErrorAction Stop
         } catch {
