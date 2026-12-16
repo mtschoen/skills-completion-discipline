@@ -72,6 +72,50 @@ function Assert-WorktreeEvidence {
     }
 }
 
+function Test-CleanupProcessesStopped {
+    param([Parameter(Mandatory)][string[]]$Names)
+    # Full command-line matching catches runtime-hosted forms that a name-only
+    # Get-Process misses: python -m pip, node npm-cli.js, uv and uvx shims. The
+    # anchors keep an unrelated process that merely mentions a tool name in an
+    # argument from blocking the item.
+    $protectedPatterns = @(foreach ($tool in $Names) {
+        switch ($tool) {
+            'pip' { 'pip(?:[0-9]+(?:\.[0-9]+)*)?' }
+            'pytest' { 'pytest(?:-[0-9]+(?:\.[0-9]+)*)?' }
+            'npm' { '(?:npm|npx)' }
+            'pnpm' { '(?:pnpm|pnpx)' }
+            'uv' { '(?:uv|uvx)' }
+            default { [regex]::Escape($tool) }
+        }
+    })
+    try {
+        $processes = @(Get-CleanupProcessSnapshot)
+    } catch {
+        # A failed inspection is not evidence of inactivity; fail closed.
+        return [PSCustomObject]@{ ok = $false; reason = "Process inspection failed: $($_.Exception.Message)" }
+    }
+    foreach ($process in $processes) {
+        $name = [IO.Path]::GetFileNameWithoutExtension([string]$process.Name)
+        foreach ($protected in $protectedPatterns) {
+            if ($name -match "^(?:$protected)$") {
+                return [PSCustomObject]@{ ok = $false; reason = "Process '$name' is running" }
+            }
+        }
+        if ($name -match '^(node|pythonw?[0-9.]*|py|pwsh|powershell)$') {
+            if ([string]::IsNullOrWhiteSpace([string]$process.CommandLine)) {
+                return [PSCustomObject]@{ ok = $false; reason = "Cannot inspect command line for runtime '$name' (PID $($process.ProcessId)); refusing" }
+            }
+            foreach ($protected in $protectedPatterns) {
+                $pattern = '(?i)(^|[\\/\s"'']){0}(?:-cli)?(?:[.\s"''\\/]|$)' -f $protected
+                if ($process.CommandLine -match $pattern) {
+                    return [PSCustomObject]@{ ok = $false; reason = "Runtime '$name' is running a protected operation (PID $($process.ProcessId))" }
+                }
+            }
+        }
+    }
+    return [PSCustomObject]@{ ok = $true; reason = '' }
+}
+
 function Test-ItemPrecondition {
     param(
         [Parameter(Mandatory)][string]$Precondition,
@@ -81,22 +125,15 @@ function Test-ItemPrecondition {
     if ([string]::IsNullOrWhiteSpace($Precondition) -or $Precondition -eq 'none') {
         return [PSCustomObject]@{ ok = $true; reason = '' }
     }
-    if ($Precondition -match '^process_stopped:(.+)$') {
-        $procNames = $Matches[1] -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }
-        foreach ($pn in $procNames) {
-            $running = @(Get-Process -Name $pn -ErrorAction SilentlyContinue)
-            if ($running.Count -gt 0) {
-                return [PSCustomObject]@{ ok = $false; reason = "Process '$pn' is currently running (PID $($running[0].Id))" }
-            }
+    if ($Precondition -match '^process_stopped:(.*)$') {
+        $procNames = @($Matches[1] -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        if (-not $procNames.Count) {
+            return [PSCustomObject]@{ ok = $false; reason = 'Empty process guard' }
         }
-        return [PSCustomObject]@{ ok = $true; reason = '' }
+        return Test-CleanupProcessesStopped -Names $procNames
     }
     if ($Precondition -eq 'no_uv_lock') {
-        $uvProcs = @(Get-Process -Name 'uv' -ErrorAction SilentlyContinue)
-        if ($uvProcs.Count -gt 0) {
-            return [PSCustomObject]@{ ok = $false; reason = "uv process is currently running (PID $($uvProcs[0].Id))" }
-        }
-        return [PSCustomObject]@{ ok = $true; reason = '' }
+        return Test-CleanupProcessesStopped -Names @('uv')
     }
     if ($Precondition -eq 'worktree_clean') {
         if ([string]::IsNullOrWhiteSpace($TargetPath) -or -not (Test-Path -LiteralPath $TargetPath)) {

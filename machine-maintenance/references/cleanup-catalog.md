@@ -1,6 +1,6 @@
 # Cleanup Catalog
 
-Every known reclaim or remediation item, its OS path or command, classification (`safe-mechanical`, `needs-judgment`, or `needs-elevation`), precondition checked by `cleanup.ps1` / `cleanup.sh`, and operational traps.
+Every known reclaim or remediation item, its OS path or command, classification (`safe-mechanical`, `needs-judgment`, or `needs-elevation`), precondition checked by `cleanup.ps1` / `cleanup.sh`, and operational traps. A `process_stopped` or `no_uv_lock` precondition matches full process command lines (`pgrep -f` on Unix, `Win32_Process` CIM command lines on Windows), so runtime-hosted forms such as `python -m pip`, `node .../npm-cli.js`, and `uvx` block the item; a failed inspection refuses the item instead of treating it as idle.
 
 ## Classification rules
 
@@ -45,7 +45,7 @@ Every known reclaim or remediation item, its OS path or command, classification 
 
 | Kind | OS | Path / Command | Classification | Precondition | Trap / Notes |
 | --- | --- | --- | --- | --- | --- |
-| `temp_pytest_dirs` | All | Delete `pytest-of-*` under `$env:LOCALAPPDATA\Temp` or `/tmp` older than 24h | `needs-judgment` | `process_stopped:pytest` | Never delete temp directories while a pytest run is active; pytest runs under a `python` process, so the name guard is unreliable. |
+| `temp_pytest_dirs` | All | Delete `pytest-of-*` under `$env:LOCALAPPDATA\Temp` or `/tmp` older than 24h | `needs-judgment` | `process_stopped:pytest` | Never delete temp directories while a pytest run is active; the guard matches full command lines, so `python -m pytest` blocks deletion. |
 | `temp_opencode_diag` | All | Delete stale diagnostic DB copies under `$env:LOCALAPPDATA\Temp\opencode\*.db*` | `needs-judgment` | `none` | Verify the file is a diagnostic copy in `Temp`, not the live state DB in `$HOME/.local/share` or `$HOME/.agent-walker`. Size alone does not prove the contents are spent. |
 | `plugin_cache_stale` | All | Delete superseded version dirs and `temp_git_*` under `$HOME/.claude/plugins/cache` | `needs-judgment` | `none` | Compare against `$HOME/.claude/plugins/installed_plugins.json` and keep every currently registered version path. |
 | `harness_pr_crew_backups` | All | Keep newest 4 `$HOME/.pr-crew/backups/*.db` files; delete older `.db` and `.db.sha256` pairs | `safe-mechanical` | `none` | Always retain at least the 4 most recent rolling backups. |

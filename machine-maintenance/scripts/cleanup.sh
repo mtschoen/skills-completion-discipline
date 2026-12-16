@@ -63,6 +63,7 @@ fi
  "$PYTHON_BIN" - "$MANIFEST" "$LOG_PATH" "$EXECUTE" <<'PYEOF'
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -139,25 +140,41 @@ def worktree_verified(target_path: str, item: dict) -> tuple[bool, str]:
         return False, f"Worktree verification failed: {exc}; re-run the audit"
     return True, ""
 
+def processes_stopped(names: list[str]) -> tuple[bool, str]:
+    for name in names:
+        # Full argv matching catches runtime-hosted forms that a name-only
+        # pgrep misses: python -m pip, node npm-cli.js, uv and uvx shims. The
+        # anchors keep an unrelated process that merely mentions a tool name
+        # in an argument from blocking the item.
+        operation = {
+            "pip": r"pip([0-9]+(\.[0-9]+)*)?",
+            "pytest": r"pytest(-[0-9]+(\.[0-9]+)*)?",
+            "npm": r"(npm|npx)",
+            "pnpm": r"(pnpm|pnpx)",
+            "uv": r"(uv|uvx)",
+        }.get(name, re.escape(name))
+        pattern = r"(^|[/[:space:]])" + operation + r"(-cli\.[cm]?js|\.[cm]?js)?([[:space:]]|$)"
+        try:
+            res = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError) as exc:
+            # A failed inspection is not evidence of inactivity; fail closed.
+            return False, f"Process inspection for '{name}' failed: {exc}"
+        if res.returncode == 0:
+            return False, f"Protected operation '{name}' is running"
+        if res.returncode != 1:
+            return False, f"Process inspection failed ({res.returncode}): {res.stderr.strip()}"
+    return True, ""
+
 def check_precondition(pre: str, target_path: str, item: dict) -> tuple[bool, str]:
     if not pre or pre == "none":
         return True, ""
     if pre.startswith("process_stopped:"):
         names = [n.strip() for n in pre.split(":", 1)[1].split(",") if n.strip()]
-        for name in names:
-            res = subprocess.run(["pgrep", "-x", name], capture_output=True, text=True)
-            if res.returncode == 0:
-                return False, f"Process '{name}' is running"
-            if res.returncode != 1:
-                return False, f"pgrep -x {name} failed (exit {res.returncode}): {res.stderr.strip()}"
-        return True, ""
+        if not names:
+            return False, "Empty process guard"
+        return processes_stopped(names)
     if pre == "no_uv_lock":
-        res = subprocess.run(["pgrep", "-x", "uv"], capture_output=True, text=True)
-        if res.returncode == 0:
-            return False, "uv process is currently running"
-        if res.returncode != 1:
-            return False, f"pgrep -x uv failed (exit {res.returncode}): {res.stderr.strip()}"
-        return True, ""
+        return processes_stopped(["uv"])
     if pre == "worktree_clean":
         if not target_path or not os.path.isdir(target_path):
             return False, f"Worktree path missing: {target_path}"

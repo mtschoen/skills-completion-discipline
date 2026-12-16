@@ -24,6 +24,19 @@ function Test-WorktreeLocked {
     return (-not [string]::IsNullOrWhiteSpace($gitDirectory)) -and (Test-Path -LiteralPath (Join-Path $gitDirectory 'locked'))
 }
 
+function Get-CleanupProcessSnapshot {
+    # CIM, unlike Get-Process, exposes full command lines, so cleanup guards
+    # can see runtime-hosted tools (python -m pip, node npm-cli.js). A denied
+    # query throws; callers treat a failed inspection as not-idle.
+    return @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ForEach-Object {
+        [PSCustomObject]@{
+            Name        = [string]$_.Name
+            ProcessId   = $_.ProcessId
+            CommandLine = if ($_.PSObject.Properties['CommandLine']) { $_.CommandLine } else { $null }
+        }
+    })
+}
+
 function Format-Bytes {
     param([int64]$Bytes)
     if ($Bytes -ge 1GB) {

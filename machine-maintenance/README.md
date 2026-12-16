@@ -34,6 +34,8 @@ Before removing a merged worktree, both cleanup scripts require the audit's reco
 
 Before clearing an approved package cache (`cache_pip`, `cache_npm`, `cache_uv`), both cleanup scripts run the tool's own cache-location query and refuse unless it resolves to the approved path, which must be absolute, exist, and be a real directory. Windows also refuses a reparse point on the target or any ancestor. A refusal or a failed query is logged with its reason and the rest of the manifest still runs.
 
+Before executing an item guarded by a `process_stopped` or `no_uv_lock` precondition, both cleanup scripts match full process command lines instead of process names alone, so runtime-hosted forms such as `python -m pip`, `python -m pytest`, `node .../npm-cli.js`, `npx`, `pnpx`, and `uvx` block the item just like the named tool. Patterns are anchored so an unrelated process that merely mentions a tool name in an argument does not block. Unix uses `pgrep -f`; Windows reads `Win32_Process` CIM command lines. If process inspection fails, or on Windows a runtime host's command line cannot be read, the item is refused with a logged reason and the rest of the manifest still runs.
+
 The authoritative workflow and operating principles are in [`SKILL.md`](SKILL.md), with detailed per-OS commands and traps in [`references/checklist.md`](references/checklist.md), [`references/cleanup-catalog.md`](references/cleanup-catalog.md), and [`references/systemic-checks.md`](references/systemic-checks.md).
 
 ## Current limitations (draft)
