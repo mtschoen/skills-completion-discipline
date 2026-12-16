@@ -32,6 +32,8 @@ bash machine-maintenance/scripts/cleanup.sh --manifest "${TMPDIR:-/tmp}/mm-audit
 
 Before removing a merged worktree, both cleanup scripts require the audit's recorded HEAD, branch, merge reference, and merge target. They re-check cleanliness, administrative lock files, identity, and merge ancestry, except when Windows recorded forge-verified `merge_proof: squash_merged`, and skip the worktree with a logged reason if evidence is missing, changed, or unreadable. Re-run the audit to refresh skipped entries.
 
+Before clearing an approved package cache (`cache_pip`, `cache_npm`, `cache_uv`), both cleanup scripts run the tool's own cache-location query and refuse unless it resolves to the approved path, which must be absolute, exist, and be a real directory. Windows also refuses a reparse point on the target or any ancestor. A refusal or a failed query is logged with its reason and the rest of the manifest still runs.
+
 The authoritative workflow and operating principles are in [`SKILL.md`](SKILL.md), with detailed per-OS commands and traps in [`references/checklist.md`](references/checklist.md), [`references/cleanup-catalog.md`](references/cleanup-catalog.md), and [`references/systemic-checks.md`](references/systemic-checks.md).
 
 ## Current limitations (draft)

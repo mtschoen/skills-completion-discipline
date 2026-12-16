@@ -75,6 +75,14 @@ execute = sys.argv[3] == "1"
 
 EXACT_DELETE_DIR_KINDS = {"cache_xcode_deriveddata"}
 
+# kind: (tool, cache-location query, clean command) for the package caches
+# cleanup can bind to an approved path.
+CACHE_TOOL_COMMANDS = {
+    "cache_pip": ("pip", ("cache", "dir"), ("cache", "purge")),
+    "cache_npm": ("npm", ("config", "get", "cache"), ("cache", "clean", "--force")),
+    "cache_uv": ("uv", ("cache", "dir"), ("cache", "prune")),
+}
+
 items = json.loads(manifest_path.read_text(encoding="utf-8"))
 if isinstance(items, dict):
     items = [items]
@@ -161,6 +169,33 @@ def check_precondition(pre: str, target_path: str, item: dict) -> tuple[bool, st
             return False, "Directory is not empty"
         return True, ""
     return False, f"Unknown precondition: {pre}"
+
+def cache_cleanup_command(kind: str, target_path: str) -> tuple[list[str] | None, str]:
+    tool, query, clean = CACHE_TOOL_COMMANDS[kind]
+    try:
+        target = Path(target_path)
+        if not target.is_absolute():
+            return None, f"Approved cache path is not absolute: {target_path}"
+        if target.is_symlink():
+            return None, f"Approved cache path is a symlink: {target_path}"
+        if not target.is_dir():
+            return None, f"Approved cache path is not a directory: {target_path}"
+        # The tool's own location query decides what its clean command clears, so
+        # a cache that moved since the audit is refused rather than cleaned.
+        result = subprocess.run([tool, *query], capture_output=True, text=True, timeout=30)
+        if result.returncode != 0:
+            return None, f"{tool} cache location query exited {result.returncode}: {result.stderr.strip()}"
+        reported = result.stdout.removesuffix("\n")
+        if not reported or "\n" in reported:
+            return None, f"{tool} cache location query did not report one path: {result.stdout.strip()}"
+        reported_path = Path(reported)
+        if not reported_path.is_absolute():
+            return None, f"{tool} reported a relative cache path: {reported}"
+        if reported_path.resolve() != target.resolve():
+            return None, f"{tool} cache resolves to '{reported}', not the approved '{target_path}'"
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError) as exc:
+        return None, f"{tool} cache target could not be verified: {exc}"
+    return [tool, *clean], ""
 
 def append_log(record: dict) -> None:
     with log_path.open("a", encoding="utf-8") as fh:
@@ -306,6 +341,15 @@ for item in items:
                     p.unlink()
             else:
                 outcome = "skipped_missing"
+        elif kind in CACHE_TOOL_COMMANDS:
+            command, reason = cache_cleanup_command(kind, target_path)
+            if command is None:
+                outcome, stderr_str = "refused", reason
+                had_refusal = True
+            else:
+                r = subprocess.run(command, capture_output=True, text=True, timeout=120)
+                if r.returncode != 0:
+                    outcome, stderr_str = "failed", r.stderr.strip()
         else:
             outcome = "refused"
             stderr_str = f"No explicit cleanup handler for kind '{kind}'; not touching '{target_path}'"

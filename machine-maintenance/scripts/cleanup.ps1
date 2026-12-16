@@ -122,6 +122,84 @@ function Test-ItemPrecondition {
     return [PSCustomObject]@{ ok = $false; reason = "Unknown precondition: $Precondition" }
 }
 
+function Get-ReparsePointAncestor {
+    param([Parameter(Mandatory)][string]$Path)
+    $current = [System.IO.Path]::GetFullPath($Path)
+    while (-not [string]::IsNullOrWhiteSpace($current)) {
+        if ((Get-Item -LiteralPath $current -Force -ErrorAction Stop).Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+            return $current
+        }
+        $root = [System.IO.Path]::GetPathRoot($current)
+        if ($null -eq $root -or $current.Length -le $root.Length) {
+            return ''
+        }
+        $parent = Split-Path -Parent $current
+        if ([string]::IsNullOrWhiteSpace($parent) -or $parent -eq $current) {
+            return ''
+        }
+        $current = $parent
+    }
+    return ''
+}
+
+function Get-ApprovedCacheCleanup {
+    param(
+        [Parameter(Mandatory)][string]$Kind,
+        [Parameter(Mandatory)][string]$TargetPath
+    )
+    $tool = $Kind -replace '^cache_', ''
+    $query = @()
+    $clean = @()
+    switch ($Kind) {
+        'cache_pip' { $query = @('cache', 'dir'); $clean = @('cache', 'purge') }
+        'cache_npm' { $query = @('config', 'get', 'cache'); $clean = @('cache', 'clean', '--force') }
+        'cache_uv' { $query = @('cache', 'dir'); $clean = @('cache', 'prune') }
+    }
+    $reason = ''
+    if (-not $clean.Count) {
+        $reason = "No cache location query for kind '$Kind'"
+    } elseif (-not [System.IO.Path]::IsPathFullyQualified($TargetPath)) {
+        $reason = "Approved cache path is not absolute: $TargetPath"
+    } elseif (-not (Test-Path -LiteralPath $TargetPath)) {
+        $reason = "Approved cache path does not exist: $TargetPath"
+    } elseif (-not (Get-Item -LiteralPath $TargetPath -Force).PSIsContainer) {
+        $reason = "Approved cache path is not a directory: $TargetPath"
+    } else {
+        try {
+            $reparsePoint = Get-ReparsePointAncestor -Path $TargetPath
+            if ($reparsePoint) {
+                $reason = "Approved cache path or an ancestor is a reparse point: $reparsePoint"
+            }
+        } catch {
+            $reason = "Approved cache path could not be inspected for reparse points: $($_.Exception.Message)"
+        }
+    }
+    if (-not $reason) {
+        # The tool's own location query decides what its clean command clears, so
+        # a cache that moved since the audit is refused rather than cleaned.
+        $queryResult = Invoke-CommandWithTimeout -FilePath $tool -ArgumentList $query -TimeoutSeconds 30
+        if ($queryResult.error) {
+            $reason = "$tool cache location query failed: $($queryResult.error)"
+        } elseif ($queryResult.exit_code -ne 0) {
+            $reason = "$tool cache location query exited $($queryResult.exit_code): $($queryResult.stderr)"
+        } elseif ([string]::IsNullOrWhiteSpace($queryResult.stdout) -or $queryResult.stdout -match '[\r\n]') {
+            $reason = "$tool cache location query did not report one path: $($queryResult.stdout)"
+        } elseif (-not [System.IO.Path]::IsPathFullyQualified($queryResult.stdout)) {
+            $reason = "$tool reported a relative cache path: $($queryResult.stdout)"
+        } else {
+            $targetFull = [System.IO.Path]::GetFullPath($TargetPath).TrimEnd('\', '/')
+            $reportedFull = [System.IO.Path]::GetFullPath($queryResult.stdout).TrimEnd('\', '/')
+            if (-not [System.StringComparer]::OrdinalIgnoreCase.Equals($reportedFull, $targetFull)) {
+                $reason = "$tool cache resolves to '$($queryResult.stdout)', not the approved '$TargetPath'"
+            }
+        }
+    }
+    if ($reason) {
+        return [PSCustomObject]@{ ok = $false; reason = $reason; tool = ''; arguments = @() }
+    }
+    return [PSCustomObject]@{ ok = $true; reason = ''; tool = $tool; arguments = $clean }
+}
+
 $freeBefore = Get-VolumeFreeMap
 $hadRefusal = $false
 $hadFailure = $false
@@ -134,6 +212,12 @@ $ExactDeleteDirKinds = @(
     'cache_puppeteer'
     'cache_go_build'
     'worktree_empty_parent'
+)
+
+$CacheCleanupKinds = @(
+    'cache_pip'
+    'cache_npm'
+    'cache_uv'
 )
 
 foreach ($item in $items) {
@@ -228,6 +312,20 @@ foreach ($item in $items) {
     $stderrStr = ''
     try {
         switch ($kind) {
+            { $CacheCleanupKinds -contains $_ } {
+                $cacheCheck = Get-ApprovedCacheCleanup -Kind $kind -TargetPath $targetPath
+                if (-not $cacheCheck.ok) {
+                    $outcome = 'refused'
+                    $stderrStr = $cacheCheck.reason
+                    $hadRefusal = $true
+                } else {
+                    $r = Invoke-CommandWithTimeout -FilePath $cacheCheck.tool -ArgumentList $cacheCheck.arguments -TimeoutSeconds 120
+                    if ($r.exit_code -ne 0) {
+                        $outcome = 'failed'
+                        $stderrStr = if ($r.stderr) { $r.stderr } elseif ($r.error) { $r.error } elseif ($r.timed_out) { 'Command timed out' } else { "Command exited with code $($r.exit_code)" }
+                    }
+                }
+            }
             'worktree_prunable' {
                 $r = Invoke-CommandWithTimeout -FilePath 'git' -ArgumentList @('-C', $targetPath, 'worktree', 'prune') -TimeoutSeconds 30
                 if ($r.exit_code -ne 0) { $outcome = 'failed'; $stderrStr = if ($r.stderr) { $r.stderr } elseif ($r.error) { $r.error } elseif ($r.timed_out) { 'Command timed out' } else { "Command exited with code $($r.exit_code)" } }
