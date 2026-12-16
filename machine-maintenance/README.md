@@ -28,7 +28,10 @@ pwsh machine-maintenance/scripts/cleanup.ps1 -Manifest "$env:TEMP\mm-audit\appro
 # Linux and macOS dry-run, then execute
 bash machine-maintenance/scripts/cleanup.sh --manifest "${TMPDIR:-/tmp}/mm-audit/approved.json" --dry-run
 bash machine-maintenance/scripts/cleanup.sh --manifest "${TMPDIR:-/tmp}/mm-audit/approved.json" --execute
+bash machine-maintenance/scripts/cleanup.sh --help
 ```
+
+`cleanup.sh` accepts its whole command line before it reads the manifest or changes anything: a flag whose operand is missing, including an operand that is itself a flag, an unknown argument, an absent `--manifest`, and a manifest that is not an existing file each exit non-zero with an error naming the flag or the path. `--help` prints the usage summary and exits 0.
 
 Before removing a merged worktree, both cleanup scripts require the audit's recorded HEAD, branch, merge reference, and merge target. They re-check cleanliness, administrative lock files, identity, and merge ancestry, except when Windows recorded forge-verified `merge_proof: squash_merged`, and skip the worktree with a logged reason if evidence is missing, changed, or unreadable. Re-run the audit to refresh skipped entries.
 

@@ -1,26 +1,54 @@
 #!/usr/bin/env bash
 # Manifest-driven Linux and macOS cleanup runner. Executes only safe-mechanical items whose preconditions pass.
-set -uo pipefail
+set -euo pipefail
 
 MANIFEST=""
 OUTPUT_DIR=""
 EXECUTE=0
 
+usage() {
+    cat <<'USAGE'
+Usage: cleanup.sh --manifest FILE [--output-dir DIR] [--dry-run | --execute]
+
+Runs the safe-mechanical items of an approved manifest whose preconditions pass.
+Defaults to a dry run; nothing is read or deleted until the whole command line
+is accepted.
+
+  --manifest, -Manifest FILE    Approved findings manifest (JSON). Required.
+  --output-dir, -OutputDir DIR  Directory for cleanup-log.jsonl.
+                                Defaults to the manifest's directory.
+  --dry-run, -DryRun            Log what would happen without changing anything.
+  --execute, -Execute           Apply the approved items.
+  --help, -h                    Print this message and exit 0.
+
+Exits 2 if any item was refused, 1 if any action failed and none was refused,
+and 0 otherwise. An invalid command line exits 1 before the manifest is read.
+USAGE
+}
+
+require_value() {
+    # A flag-shaped operand is a missing operand, not a path. Without this,
+    # "--manifest --execute" reached the file-exists check and reported a
+    # missing manifest instead of naming the flag that lost its value.
+    if [[ $# -lt 2 || -z "$2" || "$2" == -* ]]; then
+        echo "Error: $1 requires a value." >&2
+        exit 1
+    fi
+}
+
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --help|-h)
+            usage
+            exit 0
+            ;;
         --manifest|-Manifest)
-            if [[ $# -lt 2 || -z "${2:-}" ]]; then
-                echo "Error: $1 requires a value." >&2
-                exit 1
-            fi
+            require_value "$1" "${2:-}"
             MANIFEST="$2"
             shift 2
             ;;
         --output-dir|-OutputDir)
-            if [[ $# -lt 2 || -z "${2:-}" ]]; then
-                echo "Error: $1 requires a value." >&2
-                exit 1
-            fi
+            require_value "$1" "${2:-}"
             OUTPUT_DIR="$2"
             shift 2
             ;;
@@ -39,8 +67,13 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-if [[ -z "$MANIFEST" || ! -f "$MANIFEST" ]]; then
-    echo "Error: valid --manifest / -Manifest file is required." >&2
+if [[ -z "$MANIFEST" ]]; then
+    echo "Error: --manifest / -Manifest is required." >&2
+    exit 1
+fi
+
+if [[ ! -f "$MANIFEST" ]]; then
+    echo "Error: manifest not found or not a file: $MANIFEST" >&2
     exit 1
 fi
 
