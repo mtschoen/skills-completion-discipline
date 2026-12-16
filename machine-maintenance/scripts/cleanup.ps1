@@ -305,6 +305,27 @@ foreach ($item in $items) {
         continue
     }
 
+    # A relative or empty manifest path resolves against the runner's working
+    # directory, so cleanup cannot prove it would touch the approved target.
+    if ([string]::IsNullOrWhiteSpace($targetPath) -or -not [System.IO.Path]::IsPathFullyQualified($targetPath)) {
+        $msg = "REFUSED: '$what' ($kind) approved target path is not absolute: '$targetPath'"
+        Write-Warning $msg
+        $logEntry = [ordered]@{
+            timestamp    = (Get-Date).ToUniversalTime().ToString('o')
+            item         = $what
+            kind         = $kind
+            path         = $targetPath
+            action       = $action
+            bytes_before = 0
+            bytes_after  = 0
+            outcome      = 'refused'
+            stderr       = $msg
+        }
+        ($logEntry | ConvertTo-Json -Compress) | Add-Content -LiteralPath $logPath -Encoding utf8
+        $hadRefusal = $true
+        continue
+    }
+
     $preCheck = Test-ItemPrecondition -Precondition $precondition -TargetPath $targetPath -Item $item
     if (-not $preCheck.ok) {
         if ($kind -eq 'worktree_merged_clean') { $hadRefusal = $true }

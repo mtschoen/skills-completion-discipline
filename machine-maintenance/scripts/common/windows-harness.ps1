@@ -121,22 +121,57 @@ function Invoke-HarnessAudit {
     $installedPluginsPath = Join-Path $pluginsDir 'installed_plugins.json'
     $pluginCacheDir = Join-Path $pluginsDir 'cache'
     $stalePluginCachePaths = [System.Collections.Generic.List[string]]::new()
-    [int64]$stalePluginCacheBytes = 0
-    if ((Test-Path -LiteralPath $installedPluginsPath) -and (Test-Path -LiteralPath $pluginCacheDir)) {
+    $pluginInstallPaths = [System.Collections.Generic.List[string]]::new()
+    $pluginCacheUnverified = $false
+    $normalizePluginPath = {
+        param([Parameter(Mandatory)][string]$RawPath)
+        $fullPath = [System.IO.Path]::GetFullPath($RawPath)
+        $pathRoot = [System.IO.Path]::GetPathRoot($fullPath)
+        if ($null -ne $pathRoot -and $fullPath.Length -gt $pathRoot.Length) {
+            $fullPath = $fullPath.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+        }
+        return $fullPath
+    }
+    if (Test-Path -LiteralPath $installedPluginsPath) {
         try {
-            $regRaw = Get-Content -LiteralPath $installedPluginsPath -Raw -Encoding utf8
-            foreach ($child in @(Get-ChildItem -LiteralPath $pluginCacheDir -Force -ErrorAction SilentlyContinue)) {
-                if ($child.Name -like 'temp_git_*') {
-                    $m = Measure-TreeFast -LiteralPath $child.FullName -TimeoutSeconds 2
-                    $stalePluginCacheBytes += $m.bytes
-                    $stalePluginCachePaths.Add($child.FullName)
+            $registry = Get-Content -LiteralPath $installedPluginsPath -Raw -Encoding utf8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            if ($registry -isnot [PSCustomObject] -or -not $registry.PSObject.Properties['plugins'] -or $registry.plugins -isnot [PSCustomObject]) {
+                throw 'unrecognized installed_plugins.json schema'
+            }
+            foreach ($plugin in $registry.plugins.PSObject.Properties) {
+                foreach ($installation in @($plugin.Value)) {
+                    $installPath = if ($installation.PSObject.Properties['installPath']) { [string]$installation.installPath } else { '' }
+                    if ([string]::IsNullOrWhiteSpace($installPath)) {
+                        throw "registry entry '$($plugin.Name)' carries no installPath"
+                    }
+                    $pluginInstallPaths.Add((& $normalizePluginPath $installPath))
                 }
             }
-        } catch {}
+        } catch {
+            # Without a verified registry an unreferenced clone cannot be told
+            # from a live plugin checkout, so the check reports blocked.
+            $pluginCacheUnverified = $true
+            $blocked.Add("Plugin registry could not be verified: $($_.Exception.Message)")
+        }
+    } elseif (Test-Path -LiteralPath $pluginCacheDir) {
+        $pluginCacheUnverified = $true
+        $blocked.Add("Plugin registry could not be verified: $installedPluginsPath is missing while $pluginCacheDir holds cache clones")
     }
-    if ($stalePluginCachePaths.Count -gt 0) {
-        foreach ($sp in $stalePluginCachePaths) {
-            $findings.Add((New-Finding -Section 'harness' -Kind 'plugin_cache_stale' -What "Leftover plugin cache temp directory $(Split-Path -Leaf $sp)" -Path $sp -Evidence "$sp ($(Format-Bytes $stalePluginCacheBytes))" -Recommendation 'needs_human_judgment' -Confidence 'high' -Rationale 'Possible aborted temp_git clone in ~/.claude/plugins/cache; the installed_plugins.json registry is not consulted, so an in-use clone would also match' -ActionOnApproval "Confirm $sp is not referenced in installed_plugins.json, then remove it" -Classification 'needs-judgment' -ReclaimBytes $stalePluginCacheBytes -Precondition 'none'))
+    if (-not $pluginCacheUnverified -and (Test-Path -LiteralPath $pluginCacheDir)) {
+        $pluginClones = @()
+        try {
+            $pluginClones = @(Get-ChildItem -LiteralPath $pluginCacheDir -Directory -Force -ErrorAction Stop | Where-Object { $_.Name -like 'temp_git_*' })
+        } catch {
+            $pluginCacheUnverified = $true
+            $blocked.Add("Plugin cache could not be enumerated: $($_.Exception.Message)")
+        }
+        foreach ($child in $pluginClones) {
+            $clonePath = & $normalizePluginPath $child.FullName
+            $referenced = @($pluginInstallPaths | Where-Object { [System.StringComparer]::OrdinalIgnoreCase.Equals($_, $clonePath) })
+            if ($referenced.Count) { continue }
+            $measurement = Measure-TreeFast -LiteralPath $child.FullName -TimeoutSeconds 2
+            $stalePluginCachePaths.Add($child.FullName)
+            $findings.Add((New-Finding -Section 'harness' -Kind 'plugin_cache_stale' -What "Leftover plugin cache temp directory $(Split-Path -Leaf $child.FullName)" -Path $child.FullName -Evidence "$($child.FullName): $(Format-Bytes $measurement.bytes)" -Recommendation 'needs_human_judgment' -Confidence 'medium' -Rationale 'This temp_git_* clone under ~/.claude/plugins/cache is not referenced by installed_plugins.json, but inactivity and disposability are not established' -ActionOnApproval "Inspect clone work and active installation users before selecting disposable files in $($child.FullName)" -Classification 'needs-judgment' -ReclaimBytes $measurement.bytes -Precondition 'none'))
         }
     }
 
@@ -234,7 +269,7 @@ function Invoke-HarnessAudit {
         hooks_without_timeout = if ($hookSettingsFailed) { $null } else { ,$hooksWithoutTimeout }
         unresolved_mcp        = if ($claudeJsonFailed -or $mcpInspectionFailed) { $null } else { ,$unresolvedMcp }
         stale_project_keys    = if ($claudeJsonFailed -or $projectInspectionFailed) { $null } else { ,$staleProjectKeys }
-        stale_plugin_cache    = $stalePluginCachePaths
+        stale_plugin_cache    = if ($pluginCacheUnverified) { $null } else { ,$stalePluginCachePaths }
         retired_model_hits    = if ($modelConfigReadFailed) { $null } else { ,$retiredModelHits }
         npm_global_outdated   = $npmOutdated
     }

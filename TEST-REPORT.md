@@ -1,67 +1,74 @@
 # skills-completion-discipline - Test Report
 
-`2026-12-16T10:23:30-08:00`
+`2026-12-16T10:31:30-08:00`
 
 | Field | Value |
 |-------|-------|
 | **Status** | PASS |
 | **Mode** | best-effort |
-| **Tests** | cleanup.sh argument validation: 31 passed (11 red before the fix); machine-maintenance: 170 passed, 76 skipped, 0 failed; project-maintenance: 24 passed, 29 subtests; wrap: 98 passed, 5 skipped; smoke-test: 17 passed, 21 subtests; docs-update and escalate-over-shortcut collect no tests yet (exit 5, tolerated by CI) |
-| **Git** | `b7219f1` plus this commit's changes |
-| **Platform** | Linux with GNU bash 5.3.20 and Python 3.13.13; pwsh 7.6.5 is installed but no PowerShell file changed, so no PowerShell case ran; native Windows and macOS were not exercised |
+| **Tests** | Absolute cleanup targets and plugin registry: 16 passed (13 red before the fix); machine-maintenance: 186 passed, 76 skipped, 0 failed (rebased onto PR 147); project-maintenance: 24 passed, 29 subtests; wrap: 98 passed, 5 skipped; smoke-test: 17 passed, 21 subtests |
+| **Git** | `33262ea` plus this commit's changes |
+| **Platform** | Linux with pwsh 7.6.5 and Python 3.13.13; native Windows and macOS not exercised in this run |
 | **Coverage** | Not configured or measured; no coverage threshold changed |
-| **Lint** | ruff check: 0 findings across every skill's `evals/` and `tests/`; ruff format --check: 11 files already formatted; shellcheck 0.11.0 `--severity=error`: 0 findings on all tracked `.sh`; markdownlint-cli2 0.20.0: 0 errors in 143 files; `git diff --check`: clean; 0 new suppressions or documented exceptions |
-| **Isolation** | pytest temporary directories only, with `HOME` pointed inside them; every invocation names a temporary manifest and a temporary output directory, and each rejected command line is asserted to leave the manifest target file present and the output directory uncreated; the manual CLI probe ran in a `mktemp -d` directory and produced nothing but its own log. No host cache, worktree, repository, or forge was read, and no audit or cleanup script ran against this host's real state |
+| **Lint** | ruff check and ruff format --check on `machine-maintenance/tests`: 0 findings; markdownlint: 0 errors in 143 files; shellcheck --severity=error: 0 findings, and no `.sh` file changed; PowerShell parse check: 0 errors on `cleanup.ps1` and `common/windows-harness.ps1`; PSScriptAnalyzer is not installed on this host and did not run; `git diff --check` clean; 0 new suppressions or documented exceptions |
+| **Isolation** | pytest temporary directories only. The harness cases dot-source the real section module and override `Invoke-CommandWithTimeout`, so no real `npm`, plugin registry, cache, worktree, or forge is reached. The cleanup cases run `cleanup.ps1` with stub package managers first on a temporary `PATH` and every target inside the temporary directory. The two `audit.ps1 -Sections harness` end-to-end runs used a fixture `HOME`, a stub `npm`, and a restricted `PATH`; no audit or cleanup script ran against this host's real state |
 | **Pre-existing failure** | None observed on this host. #141 (`test_locked_temp_directory_does_not_abort_repos_section`) is a Windows-only observation and its file skips here |
 
 ## Commands
 
 ```bash
-uv run --locked --offline pytest machine-maintenance/tests/test_cleanup_arguments.py -q -p no:cacheprovider
+uv run --locked --offline pytest machine-maintenance/tests/test_windows_absolute_targets.py machine-maintenance/tests/test_windows_plugin_registry.py -q -p no:cacheprovider
 uv run --locked --offline pytest machine-maintenance/tests -q -p no:cacheprovider
 uv run --locked --offline pytest project-maintenance/tests -q -p no:cacheprovider
 uv run --locked --offline pytest wrap/tests -q -p no:cacheprovider
 uv run --locked --offline pytest smoke-test/evals/ab -q -p no:cacheprovider
-uv run --locked --offline pytest docs-update/evals --ignore=docs-update/evals/scenarios -q -p no:cacheprovider
-uv run --locked --offline pytest escalate-over-shortcut/evals --ignore=escalate-over-shortcut/evals/scenarios -q -p no:cacheprovider
-uv run --locked --offline ruff check docs-update/evals escalate-over-shortcut/evals project-maintenance/evals \
-  project-maintenance/tests wrap/tests machine-maintenance/tests smoke-test/evals/ab
+uv run --locked --offline ruff check machine-maintenance/tests
 uv run --locked --offline ruff format --check machine-maintenance/tests
-git ls-files -z '*.sh' | xargs -0 shellcheck --severity=error
 npx --yes markdownlint-cli2@0.20.0 "**/*.md" "!.llm-harness/**"
+git ls-files -z '*.sh' | xargs -0 shellcheck --severity=error
+pwsh -NoProfile -Command '$e = $null; foreach ($f in @("machine-maintenance/scripts/common/windows-harness.ps1","machine-maintenance/scripts/cleanup.ps1")) { [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f).Path, [ref]$null, [ref]$e) | Out-Null; "$f parse errors: $($e.Count)" }'
+env -i PATH="$fixture/bin:$pwsh_dir:/usr/bin:/bin" HOME="$fixture/home" LOCALAPPDATA="$fixture/local" pwsh -NoProfile -File machine-maintenance/scripts/audit.ps1 -Sections harness -OutputDir "$fixture/out" -SkipElevated
 git diff --check
 ```
 
 ## Notes
 
-- Red first: the 31 new cases in `machine-maintenance/tests/test_cleanup_arguments.py`
-  ran 11 failed, 20 passed against `b7219f1`. The failures were the two `--help`
-  forms, all seven flag-shaped-operand cases, the manifest path missing from the
-  "not found" error, and the errexit case. After the fix all 31 pass.
+- Before the change, `cleanup.ps1` deleted `../outside/target.tmp` relative to its
+  own working directory and exited 0; after it, the same manifest item is refused
+  with `approved target path is not absolute`, the file survives, and the run
+  exits 2. The refusal also appears in a `-DryRun` preview, and the rest of the
+  manifest still executes. Both runs are in `104w-red.log` and `104w-green.log`.
+- Before the change, a truncated `installed_plugins.json` still produced a
+  `plugin_cache_stale` finding and no blocked entry; after it, the harness section
+  reports `Plugin registry could not be verified: ...`, exports
+  `raw/harness.json` `stale_plugin_cache` as `null`, and emits no finding. A
+  verified registry now suppresses the clones it registers, so only unreferenced
+  `temp_git_*` clones are reported, each with its own byte count instead of the
+  section total.
 - The 76 machine-maintenance skips are the win32-gated files
   (`test_windows_audit_failures.py`, `test_windows_squash_merge.py`,
   `test_windows_cleanup_lock.py`, and the Windows legs of the parametrized
-  files), which cannot run on this host. The new file is not platform gated: it
-  resolves `bash` the way `test_audit_scripts.py` does, so it reaches Git Bash on
-  win32 and ran here on Linux only.
-- Errexit is pinned by behavior rather than by reading the source: pointing
-  `--output-dir` at a path under a regular file makes `mkdir -p` fail, and
-  `test_uncreatable_output_directory_stops_before_the_reader` asserts a non-zero
-  exit with no Python traceback in the output. Reverting line 3 to
-  `set -uo pipefail` turns exactly that case red (1 failed, 30 passed), which is
-  how the mutation was measured.
-- The rest of the script was re-read for constructs whose non-zero exit is
-  expected under `set -e`: both `command -v` probes sit in `if` conditions, the
-  argument `case` branches end in an assignment, a `shift`, or an explicit
-  `exit`, and the final `python3 - <<'PYEOF'` reader is the last command, so its
-  0, 1, and 2 statuses still become the script's status. The suite's existing
-  exit-2 refusal assertions and exit-0 `skipped_precondition` assertions pass
-  unchanged.
-- `--help` documents the 0, 1, and 2 contract that `README.md` and `SKILL.md`
-  already state. A precondition skip on a non-worktree item still exits 0, so the
-  usage text does not claim that a skip sets 2.
-- Argument handling kept the existing flags, spellings, defaults, and
-  `cleanup-log.jsonl` record shape; `test_dry_run_against_a_temporary_manifest_is_unchanged`
-  and `test_output_dir_defaults_to_the_manifest_directory` pin the record fields
-  and the manifest-directory default. `cleanup.sh` changed by 44 insertions and
-  11 deletions.
+  files), which cannot run on this host. The two new files are not platform
+  gated: they skip only when `pwsh` is absent from `PATH`, and they stay runnable
+  on win32.
+- Native Windows was not run. On this host PowerShell's `Join-Path` normalizes the
+  scripts' `\` separators, so one plugin fixture layout
+  (`$HOME/.claude/plugins/...`) exercises the section here and on win32; the
+  Windows-only path forms (`\\?\` prefixes, drive-relative `C:foo`) were not
+  exercised, and `[IO.Path]::IsPathFullyQualified` was measured only through its
+  POSIX behaviour.
+- Issue 104 item 6(b) (cmd shim metacharacters) and 6(d) (blocked reporting for a
+  failed global npm audit) needed no change. Main already passes every `.cmd`
+  token through a per-invocation environment variable expanded with `/V:ON`, and
+  `test_command_shim_preserves_arguments_without_command_injection` asserts that
+  `& echo injected > injected.txt &`, `%PATH%`, `^|<>!`, and `!!bang!!` arrive as
+  literal data with nothing created; the reference design's
+  `throw 'Unsafe cmd shim argument'` would fail that test and refuse legitimate
+  arguments. `windows-harness.ps1` already reports
+  `npm outdated -g --json could not be evaluated` with a `null` raw export, which
+  `test_npm_outdated_requires_recognized_command_and_json_results` covers. Both
+  tests are win32 gated and skip here, so that evidence is the code and the test
+  text, not a local run.
+- Known gap left by this lane: `cleanup.sh` resolves a non-cache item's `path`
+  against its working directory the same way `cleanup.ps1` did, and Unix scripts
+  were out of scope for this change.
