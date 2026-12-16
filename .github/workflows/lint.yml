@@ -87,8 +87,10 @@ jobs:
       - name: machine-maintenance
         working-directory: machine-maintenance
         run: |
-          ruff check tests/
-          ruff format --check tests/
+          ruff check tests/ scripts/
+          ruff format --check tests/ scripts/
+      - name: machine-maintenance Python 3.9 floor
+        run: python ci/python-floor.py machine-maintenance/scripts
       - name: machine-maintenance pytest
         working-directory: machine-maintenance
         run: pytest tests/
@@ -100,6 +102,39 @@ jobs:
       - name: smoke-test pytest
         working-directory: smoke-test
         run: pytest evals/ab/
+
+  python-3-9:
+    # The floor's real run. Neither the ast gate nor ruff's py39 target can see
+    # a stdlib call newer than 3.9 or an annotation evaluated at import time,
+    # so the Python package's tests also run on a real 3.9 interpreter. The
+    # fleet image bakes one newer Python (owner decision 3, design spec section
+    # 8), so this leg runs on GitHub-hosted runners only, and pytest is pinned
+    # below 9 because pytest 9 dropped Python 3.9.
+    #
+    # It covers tests/test_mm_*.py rather than the whole machine-maintenance
+    # suite, which cannot run under 3.9 today for two measured reasons: three
+    # existing test modules annotate signatures with PEP 604 unions, so they
+    # fail to import (they gain `from __future__ import annotations` as slices 2
+    # to 5 switch them over), and scripts/cleanup.sh embeds a Python script
+    # annotated `-> tuple[list[str] | None, str]`, which raises TypeError at def
+    # time on 3.9 and fails two test_audit_failures.py cases. Migration slice 3
+    # replaces that embedded script; this leg widens to `pytest tests` once both
+    # blockers are gone.
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.9'
+      - name: Install pytest
+        run: python -m pip install "pytest<9"
+      - name: Python 3.9 floor check
+        run: python ci/python-floor.py machine-maintenance/scripts
+      - name: machine-maintenance pytest on 3.9
+        working-directory: machine-maintenance
+        run: python -m pytest tests/test_mm_*.py -q
 
   mod:
     # The wrap mod's own suite (wrap/tests/mod/*.test.ts) runs under the Claude

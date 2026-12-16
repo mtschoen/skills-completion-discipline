@@ -1,0 +1,33 @@
+# Python 3.9 floor for this skill (design spec section 5, issue 145).
+#
+# scripts/mm.py and scripts/mm/ must run on stock macOS Python 3.9, so this is
+# the closest ruff config for every .py under machine-maintenance, tests
+# included: ruff resolves one config per invocation from the working
+# directory, and the lint steps run from here. The py39 target is what keeps
+# the pyupgrade rules from suggesting syntax the floor forbids (UP045 would
+# rewrite Optional[str] to str | None, which raises TypeError at import time on
+# 3.9), and ruff's own parser rejects statements the target does not have, such
+# as match. The repository root pyproject.toml keeps requires-python >= 3.12
+# for the CI tooling that runs ruff and pytest.
+#
+# E501 stays off, as it is in ruff's default selection: ruff format owns line
+# wrapping. ci/python-floor.py and the GitHub-hosted 3.9 pytest leg cover what
+# a target version cannot see.
+target-version = "py39"
+
+[lint]
+select = [
+    "E4",
+    "E7",
+    "E9",
+    "F",
+    "W",
+    "I",
+    "UP",
+    "B",
+    "SIM",
+    "C4",
+    "PIE",
+    "RET",
+    "RUF",
+]
