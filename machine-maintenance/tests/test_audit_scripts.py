@@ -59,74 +59,49 @@ def _find_bash() -> str:
     pytest.skip("bash not found on PATH")
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell audit test")
 def test_windows_audit_env_and_harness(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
-    pwsh = _find_pwsh()
-    ambient_bin = tmp_path / "ambient-bin"
-    ambient_bin.mkdir()
-    npm_marker = ambient_bin / "npm-called"
-    (ambient_bin / "npm.cmd").write_text(
-        '@echo off\n> "%~dp0npm-called" echo invoked\necho {}\n', encoding="ascii"
-    )
-    monkeypatch.setenv("PATH", str(ambient_bin), prepend=os.pathsep)
+    from mm import cli, locations
+    from mm.sections import SectionResult
 
+    environment = locations.Environment("windows", "C:\\Users\\test", {})
+    monkeypatch.setattr(locations, "host_environment", lambda: environment)
+
+    monkeypatch.setattr(cli.env, "run", lambda environment, **kwargs: SectionResult())
+    monkeypatch.setattr(
+        cli.harness,
+        "run",
+        lambda environment, **kwargs: SectionResult(raw={"npm_global_outdated": {}}),
+    )
     out_dir = tmp_path / "audit-out"
-    cmd = [
-        pwsh,
-        "-NoProfile",
-        "-File",
-        str(AUDIT_PS1),
-        "-Sections",
-        "env,harness",
-        "-OutputDir",
-        str(out_dir),
-        "-SkipElevated",
-    ]
-    # Isolate the npm probe while keeping tools such as git available.
-    (tmp_path / "npm.cmd").write_text("@echo off\necho {}\n", encoding="ascii")
-    audit_env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}"}
-    completed = subprocess.run(
-        cmd,
-        cwd=tmp_path,
-        env=audit_env,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=180,
+    assert (
+        cli.main(
+            [
+                "audit",
+                "--sections",
+                "env,harness",
+                "--output-dir",
+                str(out_dir),
+                "--skip-elevated",
+            ]
+        )
+        == 0
     )
-    assert not npm_marker.exists(), "The audit fixture reached npm on the ambient PATH"
-    assert completed.returncode == 0, (
-        f"audit.ps1 failed: {completed.stderr}\n{completed.stdout}"
-    )
+    assert "Audit complete" in capsys.readouterr().out
 
     findings_path = out_dir / "findings.json"
     report_path = out_dir / "report.md"
-    assert findings_path.is_file(), "findings.json was not created"
-    assert report_path.is_file(), "report.md was not created"
-    assert (out_dir / "raw" / "env.json").is_file(), "raw/env.json was not created"
-    harness_path = out_dir / "raw" / "harness.json"
-    assert harness_path.is_file(), "raw/harness.json was not created"
-    harness = json.loads(harness_path.read_text(encoding="utf-8-sig"))
-    assert harness["npm_global_outdated"] == {}, "Expected the fixture's empty npm map"
-
-    findings = json.loads(findings_path.read_text(encoding="utf-8-sig"))
+    assert findings_path.is_file()
+    assert report_path.is_file()
+    assert (out_dir / "raw" / "env.json").is_file()
+    harness = json.loads((out_dir / "raw" / "harness.json").read_text(encoding="utf-8"))
+    assert harness["npm_global_outdated"] == {}
+    findings = json.loads(findings_path.read_text(encoding="utf-8"))
     assert isinstance(findings, list)
-    for finding in findings:
-        missing = REQUIRED_FINDING_KEYS - set(finding.keys())
-        assert not missing, f"Finding missing required keys {missing}: {finding}"
-        assert finding["section"] in {"env", "harness"}
-        assert finding["os"] == "windows"
-        assert finding["classification"] in {
-            "safe-mechanical",
-            "needs-judgment",
-            "needs-elevation",
-        }
-
-    report_text = report_path.read_text(encoding="utf-8-sig")
+    report_text = report_path.read_text(encoding="utf-8")
     for heading in REQUIRED_REPORT_HEADINGS:
-        assert heading in report_text, f"Missing heading '{heading}' in report.md"
+        assert heading in report_text
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell cleanup test")

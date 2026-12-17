@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from .. import locations
 from ..findings import Finding, format_bytes
@@ -186,7 +186,8 @@ def _probe_unity_editors(
         blocked.append(f"could not enumerate Unity Editors under {root}: {exc}")
         return findings, [], blocked
     for name in names:
-        editor_path = str(PurePosixPath(root, name))
+        flavour = PureWindowsPath if environment.os_name == "windows" else PurePosixPath
+        editor_path = str(flavour(root, name))
         measured = measure(editor_path)
         if not measured.usable:
             blocked.append(_measure_blocked(editor_path, measured))
@@ -237,9 +238,14 @@ def _probe_browser_caches(
         total = 0
         for root in roots:
             for profile in _profile_names(root):
-                profile_path = str(PurePosixPath(root, profile))
+                flavour = (
+                    PureWindowsPath
+                    if environment.os_name == "windows"
+                    else PurePosixPath
+                )
+                profile_path = str(flavour(root, profile))
                 for leaf in locations.BROWSER_CACHE_LEAVES:
-                    leaf_path = str(PurePosixPath(profile_path, leaf))
+                    leaf_path = str(flavour(profile_path, leaf))
                     if not exists(leaf_path):
                         continue
                     measured = measure(leaf_path)
@@ -269,7 +275,11 @@ def _probe_browser_caches(
                             "Browser HTTP/script/GPU caches are regenerable when "
                             "browser is closed"
                         ),
-                        action_on_approval=f'rm -rf "{leaf_path}"',
+                        action_on_approval=(
+                            f"Remove-Item -LiteralPath '{leaf_path}' -Recurse -Force"
+                            if environment.os_name == "windows"
+                            else f'rm -rf "{leaf_path}"'
+                        ),
                         section=SECTION,
                         os=environment.os_name,
                         classification="safe-mechanical",
@@ -434,8 +444,20 @@ def run(
     measure: Callable[..., TreeMeasure] = measure_tree,
     directory_exists: Callable[[str], bool] | None = None,
     max_depth: int = 1,
+    skip_elevated: bool = False,
 ) -> SectionResult:
     """Probe every disk and cache check for the injected operating system."""
+    if environment.os_name == "windows":
+        from . import windows_disk
+
+        return windows_disk.run(
+            environment,
+            runner=runner,
+            measure=measure,
+            directory_exists=directory_exists or _is_dir,
+            max_depth=max_depth,
+            skip_elevated=skip_elevated,
+        )
     exists = directory_exists or _is_dir
     findings: list[Finding] = []
     clean: list[str] = []

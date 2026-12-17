@@ -16,6 +16,7 @@ from pathlib import Path, PurePosixPath
 
 from .. import locations
 from ..findings import Finding
+from ..proc import run_bounded
 from . import SectionResult
 
 SECTION = "harness"
@@ -41,8 +42,13 @@ def run(
     environment: locations.Environment,
     *,
     read_text: Callable[[str], str] = _read_text,
+    runner: Callable[..., object] = run_bounded,
 ) -> SectionResult:
     """Scan the supported harness config files for retired model IDs."""
+    if environment.os_name == "windows":
+        from . import windows_harness
+
+        return windows_harness.run(environment, runner=runner)
     home = environment.home
     findings: list[Finding] = []
     clean: list[str] = []

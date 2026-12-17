@@ -1,9 +1,8 @@
 """Command line surface for the Python machine-maintenance implementation.
 
-- ``audit`` (slice 2 of issue 145) publishes the documented artifacts and
-  ``raw`` section payloads on Linux and macOS. Windows section probes stay
-  blocked until migration slice 4 so an unimplemented probe never reports a
-  clean result.
+- ``audit`` publishes the documented artifacts and ``raw`` section payloads
+  on Linux, macOS and Windows. Native Windows APIs stay behind lazy probes,
+  and every failed probe reports blocked rather than a clean result.
 - ``cleanup`` (slice 3) validates its whole command line before it reads the
   manifest, keeps cleanup.sh's pinned error strings and exit-1 contract for a
   bad command line (issue 104 item 7), and runs the shared manifest loop in
@@ -31,10 +30,6 @@ DEFAULT_SECTIONS = ("disk", "repos", "processes", "env", "harness", "os")
 EXIT_OK = 0
 EXIT_ERROR = 1
 
-WINDOWS_UNIMPLEMENTED = (
-    "Section probe is not implemented for Windows yet (issue 145 migration "
-    "slice 4); run scripts/audit.ps1 for this section"
-)
 WINDOWS_CLEANUP_UNIMPLEMENTED = (
     "Error: the Python cleanup runner does not handle Windows yet (issue 145 "
     "migration slice 5). Run scripts/cleanup.ps1 for this manifest."
@@ -175,12 +170,17 @@ def _run_section(
 ) -> SectionResult:
     """Dispatch one section by name with its documented flags."""
     if name == "disk":
-        return disk.run(environment, max_depth=namespace.max_depth)
+        return disk.run(
+            environment,
+            max_depth=namespace.max_depth,
+            skip_elevated=namespace.skip_elevated,
+        )
     if name == "repos":
         return repos.run(
             environment,
             repo_roots=namespace.repo_roots,
             forge_token=namespace.forge_token,
+            trusted_forge_base_url=namespace.trusted_forge_base_url,
         )
     if name == "processes":
         return processes.run(environment)
@@ -203,12 +203,6 @@ def _audit(namespace: argparse.Namespace) -> int:
     blocked: list[str] = []
     raw: dict[str, object] = {}
     for section in sections:
-        if environment.os_name == "windows":
-            # Slice 2 implements the Unix sections; the Windows branches arrive
-            # in slice 4, so Windows stays honestly blocked rather than running
-            # Unix probes against Windows paths.
-            blocked.append(findings.section_line(section, WINDOWS_UNIMPLEMENTED))
-            continue
         result = _run_section(section, environment, namespace)
         collected.extend(result.findings)
         clean.extend(findings.section_line(section, line) for line in result.clean)

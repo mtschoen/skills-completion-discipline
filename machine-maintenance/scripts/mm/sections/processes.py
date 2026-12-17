@@ -31,6 +31,10 @@ def run(
 ) -> SectionResult:
     """Probe failed units and orphaned processes for the injected OS."""
     os_name = environment.os_name
+    if os_name == "windows":
+        from . import windows_processes
+
+        return windows_processes.run(environment)
     findings: list[Finding] = []
     clean: list[str] = []
     blocked: list[str] = []

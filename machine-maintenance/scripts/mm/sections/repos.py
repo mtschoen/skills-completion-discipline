@@ -188,8 +188,19 @@ def run(
     repo_roots: str = "",
     runner: Callable[..., ProcResult] = run_bounded,
     forge_token: str = "",
+    trusted_forge_base_url: str = "",
 ) -> SectionResult:
     """Enumerate repositories and classify their worktrees."""
+    if environment.os_name == "windows":
+        from . import windows_repos
+
+        return windows_repos.run(
+            environment,
+            repo_roots=repo_roots,
+            runner=runner,
+            forge_token=forge_token,
+            trusted_forge_base_url=trusted_forge_base_url,
+        )
     roots = [part.strip() for part in repo_roots.split(",") if part.strip()]
     if not roots:
         roots = [environment.home]

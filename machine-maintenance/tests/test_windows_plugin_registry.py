@@ -7,6 +7,8 @@ under pwsh on any host and stub the one external command it runs, so no host
 cache, registry, or npm installation is touched.
 """
 
+from __future__ import annotations
+
 import json
 import os
 import subprocess

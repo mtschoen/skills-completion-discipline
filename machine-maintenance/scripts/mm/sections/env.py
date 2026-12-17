@@ -62,6 +62,10 @@ def run(
     directory_exists: Callable[[str], bool] | None = None,
 ) -> SectionResult:
     """Audit the live PATH and the global gitconfig safe.directory list."""
+    if environment.os_name == "windows":
+        from . import windows_env
+
+        return windows_env.run(environment, runner=runner)
     exists = directory_exists or _is_dir
     home = environment.home
     findings: list[Finding] = []

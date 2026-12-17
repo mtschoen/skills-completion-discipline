@@ -76,6 +76,7 @@ def run_bounded(
     timeout: float = DEFAULT_TIMEOUT_SECONDS,
     env: Mapping[str, str] | None = None,
     cwd: str | os.PathLike[str] | None = None,
+    input_text: str | None = None,
 ) -> ProcResult:
     """Run one command with a hard timeout and no shell in between."""
     if not argv:
@@ -95,6 +96,7 @@ def run_bounded(
         completed = subprocess.run(
             [resolved, *arguments[1:]],
             capture_output=True,
+            input=input_text.encode("utf-8") if input_text is not None else None,
             timeout=timeout,
             env=variables,
             cwd=cwd,

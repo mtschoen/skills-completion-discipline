@@ -1,0 +1,207 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+
+from mm import locations
+from mm.measure import TreeMeasure
+from mm.osprobes.win import ProbeError, RegistryMissing
+from mm.proc import ProcResult
+from mm.sections import windows_disk
+
+
+def environment(home="C:\\Users\\test"):
+    return locations.Environment(
+        "windows",
+        home,
+        {
+            "USERPROFILE": home,
+            "LOCALAPPDATA": home + "\\AppData\\Local",
+            "APPDATA": home + "\\AppData\\Roaming",
+            "ProgramFiles": "C:\\Program Files",
+        },
+    )
+
+
+def measured(size=0):
+    return TreeMeasure(
+        path="",
+        exists=True,
+        size_bytes=size,
+        file_count=1,
+        newest_mtime="2026-01-01T00:00:00Z",
+        truncated=False,
+        error=None,
+    )
+
+
+class Probes:
+    def __init__(self, dism):
+        self.dism = dism
+
+    def is_elevated(self):
+        return True
+
+    def command(self, argv, timeout=15):
+        return self.dism
+
+    def query(self, name):
+        return []
+
+    def registry_values(self, hive, path):
+        return {}
+
+
+def run_disk(dism):
+    return windows_disk.run(
+        environment(),
+        probes=Probes(dism),
+        runner=lambda argv, **kwargs: ProcResult(argv=argv, exit_code=1),
+        measure=lambda path, **kwargs: measured(),
+        directory_exists=lambda path: False,
+        file_exists=lambda path: False,
+        list_dir=lambda path: [],
+    )
+
+
+@pytest.mark.parametrize(
+    ("stdout", "category", "raw"),
+    [
+        ("Component Store Cleanup Recommended : No", "clean", False),
+        ("Component Store Cleanup Recommended : Yes", "finding", True),
+        ("", "blocked", None),
+        ("Bereinigung empfohlen: Nein", "blocked", None),
+    ],
+)
+def test_dism_requires_recognized_output(stdout, category, raw) -> None:
+    result = run_disk(ProcResult(argv=("dism.exe",), exit_code=0, stdout=stdout))
+    assert result.raw["dism_cleanup_recommended"] is raw
+    if category == "clean":
+        assert "WinSxS component store analyze clean" in result.clean
+    elif category == "finding":
+        assert [item.kind for item in result.findings] == ["dism_component_store"]
+    else:
+        assert any("DISM AnalyzeComponentStore" in line for line in result.blocked)
+
+
+@pytest.mark.parametrize(
+    "dism",
+    [
+        ProcResult(argv=("dism.exe",), exit_code=1, stderr="failed"),
+        ProcResult(argv=("dism.exe",), exit_code=-1, timed_out=True, error="timeout"),
+    ],
+)
+def test_dism_failure_is_blocked(dism) -> None:
+    result = run_disk(dism)
+    assert result.raw["dism_cleanup_recommended"] is None
+    assert any("DISM AnalyzeComponentStore" in line for line in result.blocked)
+    assert "WinSxS component store analyze clean" not in result.clean
+
+
+class StorageProbes(Probes):
+    def __init__(self, error):
+        super().__init__(ProcResult(argv=(), exit_code=1))
+        self.error = error
+
+    def registry_values(self, hive, path):
+        raise self.error
+
+
+def test_missing_storage_policy_is_absent_not_blocked() -> None:
+    result = windows_disk._storage_sense(StorageProbes(RegistryMissing("missing")))
+    assert result[3] == {"present": False, "enabled": False, "temp_cleanup": False}
+    assert result[2] == []
+
+
+def test_unreadable_storage_policy_is_blocked_with_null_fields() -> None:
+    result = windows_disk._storage_sense(StorageProbes(ProbeError("denied")))
+    assert result[3] == {"present": None, "enabled": None, "temp_cleanup": None}
+    assert result[2]
+
+
+class Entry:
+    def __init__(self, path, *, directory=False, stat_error=False):
+        self.path = path
+        self.name = path.rsplit("\\", 1)[-1]
+        self.directory = directory
+        self.stat_error = stat_error
+
+    def is_dir(self):
+        return self.directory
+
+    def is_file(self):
+        return not self.directory
+
+    def stat(self):
+        if self.stat_error:
+            raise OSError("denied")
+
+        class Info:
+            st_size = 10
+            st_mtime = 0
+
+        return Info()
+
+
+def test_unity_editors_fill_raw_census() -> None:
+    root = "C:\\Program Files\\Unity\\Hub\\Editor"
+    children = [
+        Entry(f"{root}\\{version}", directory=True)
+        for version in ("2022", "2023", "2024")
+    ]
+    result = windows_disk.run(
+        environment(),
+        probes=Probes(ProcResult(argv=(), exit_code=1)),
+        runner=lambda argv, **kwargs: ProcResult(argv=argv, exit_code=1),
+        measure=lambda path, **kwargs: measured(4 * 1024**3),
+        directory_exists=lambda path: path == root,
+        file_exists=lambda path: False,
+        list_dir=lambda path: children if path == root else [],
+        skip_elevated=True,
+    )
+    assert [row["version"] for row in result.raw["unity_editors"]] == [
+        "2022",
+        "2023",
+        "2024",
+    ]
+    assert all(row["bytes"] == 4 * 1024**3 for row in result.raw["unity_editors"])
+
+
+def test_vhdx_stat_failure_is_blocked_not_an_abort() -> None:
+    local = "C:\\Users\\test\\AppData\\Local"
+    vhdx = Entry(local + "\\Docker\\disk.vhdx", stat_error=True)
+    rows, blocked = windows_disk._vhdx(
+        environment(),
+        lambda path: path.endswith("Docker"),
+        lambda path: [vhdx],
+        lambda path: True,
+    )
+    assert rows == []
+    assert blocked and "disk.vhdx" in blocked[0]
+
+
+def test_cache_targets_come_from_resolver_and_raw_census() -> None:
+    cache = "C:\\Users\\test\\AppData\\Local\\uv\\cache"
+
+    def exists(path):
+        return path == cache
+
+    result = windows_disk.run(
+        environment(),
+        probes=Probes(ProcResult(argv=(), exit_code=1)),
+        runner=lambda argv, **kwargs: ProcResult(argv=argv, exit_code=1),
+        measure=lambda path, **kwargs: measured(200 * 1024 * 1024),
+        directory_exists=exists,
+        file_exists=lambda path: False,
+        list_dir=lambda path: [],
+        skip_elevated=True,
+    )
+    entry = next(item for item in result.raw["caches"] if item["path"] == cache)
+    assert entry["bytes"] == 200 * 1024 * 1024
+    finding = next(item for item in result.findings if item.kind == "cache_uv")
+    assert finding.path == cache
+    assert "source: table" in finding.evidence

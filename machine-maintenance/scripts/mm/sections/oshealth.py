@@ -13,6 +13,7 @@ from collections.abc import Callable
 
 from .. import locations
 from ..findings import Finding
+from ..proc import ProcResult, run_bounded
 from . import SectionResult
 
 SECTION = "os"
@@ -28,10 +29,17 @@ def run(
     *,
     file_exists: Callable[[str], bool] = os.path.isfile,
     is_root: Callable[[], bool] = _default_is_root,
+    runner: Callable[..., ProcResult] = run_bounded,
     skip_elevated: bool = False,
 ) -> SectionResult:
     """Probe the pending-reboot flag and record the unimplemented health stubs."""
     os_name = environment.os_name
+    if os_name == "windows":
+        from . import windows_oshealth
+
+        return windows_oshealth.run(
+            environment, runner=runner, skip_elevated=skip_elevated
+        )
     findings: list[Finding] = []
     clean: list[str] = []
     if os_name == "linux":
