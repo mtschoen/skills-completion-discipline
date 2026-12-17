@@ -13,7 +13,7 @@ import {
   onSessionCompact,
   onSessionModeRender,
 } from './idle.js'
-import { withNudge } from './nudge.js'
+import { withNudge, withToolNudge } from './nudge.js'
 import { latch, whenStarted } from './latch.js'
 import { shouldRemind, printReminder } from './exit-reminder.js'
 
@@ -41,6 +41,9 @@ export function register(on, options) {
     if (!e.agentId && latch.ready) await whenStarted()
     return onPromptSubmit($, e, (inner) => withNudge($, inner, next))
   }).catch(async ($, e, next) => next(e))
+
+  // A failure here never reruns the tool: `next` answers with the result it has
+  on('tool.call', withToolNudge).catch(async ($, e, next) => next(e))
 
   on('command.run', onCommandRun).catch(async ($, e, next) => next(e))
 

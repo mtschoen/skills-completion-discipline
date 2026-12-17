@@ -64,19 +64,24 @@ Triggers on a session that sat idle. It never wraps a session that is not intera
 
 ## Context nudge
 
-Has two stages, each sent once per session, on the first prompt (a
-background-task notification counts) submitted after the context reaches it:
-the nudge threshold (default 250,000 tokens), then 300,000 tokens. A session
-that first reaches 300,000 tokens gets only the second stage. The second
-note says the session is past the soft ceiling; otherwise the two are the
-same. Each adds one soft note beside that prompt asking the model to run the wrap skill in chain mode at
+Has two stages, each sent once per session when the context reaches it: the
+nudge threshold (default 250,000 tokens), then 300,000 tokens. A stage goes out
+beside the next prompt (a background-task notification counts) or after the
+next tool result, whichever comes first, so one long turn cannot pass both
+marks unseen. A session that first reaches 300,000 tokens gets only the second
+stage.
+
+The first note is soft: it asks the model to run the wrap skill in chain mode at
 a natural stopping point, and says plainly that in-progress work should not be
-interrupted. It never runs the wrap itself, never repeats a stage in the
-session (two prompts submitted at once share one nudge, a prompt that is
-refused does not use it up), and never fires on a subagent's turn, a slash command, or a prompt the
-mod submitted itself. It never fires while a wrap is running, pending or
-done; the owner's next prompt after a wrap clears that.
-The notes carry the same sentences and 300K figure as the legacy `wrap_nudge.py` stages; on an exact half thousand the displayed figure can differ by 1K (250,500 tokens reads 251K here, 250K there).
+interrupted. The second is an instruction: "Wrap now. Start no new work. Hand
+running lanes over."
+
+The nudge never runs the wrap itself and never repeats a stage in the session.
+Two prompts submitted at once, or tool calls run in parallel, share one note; a
+refused prompt or a denied tool call does not use it up. It never fires on a
+subagent's turn, a slash command, or a prompt the mod submitted itself. It never
+fires while a wrap is running, pending or done; the owner's next prompt after a
+wrap clears that.
 
 Any end of the session, a `/clear` included, turns all three behaviours off
 until the next session start. The one exception is an in-REPL `/resume`: it ends

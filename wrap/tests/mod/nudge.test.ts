@@ -202,25 +202,24 @@ for (const acceptedAt of ['after the start', 'during the restore read'] as const
 }
 
 // The owner relies on both stages: a caution at the threshold and one
-// escalation past 300K (owner ruling 2026-12-16; see AGENTS.md). Removing
-// either one must fail here.
-const TAIL =
+// instruction to wrap past 300K (owner rulings 2026-12-16 and 2026-12-17; see
+// AGENTS.md). Removing either one must fail here.
+const STAGE_ONE_TEXT =
+  'This session is around 260K tokens of context. Model recall ' +
+  'degrades as the window fills, and every turn re-reads the full ' +
+  'context, so past ~300K it is usually worth winding down.' +
   ' This is a soft signal: do not interrupt in-progress work. ' +
   'Once the current ask or plan task reaches a natural stopping point, ' +
   'run the wrap skill in chain mode: wrap with a handoff and continue ' +
   'in a fresh background session. If work genuinely needs to keep going ' +
   'long, keep going; there is no hard ceiling. Skip this if a wrap or ' +
   'chain already happened or the owner declined this session.'
-const STAGE_ONE_TEXT =
-  'This session is around 260K tokens of context. Model recall ' +
-  'degrades as the window fills, and every turn re-reads the full ' +
-  'context, so past ~300K it is usually worth winding down.' +
-  TAIL
 const STAGE_TWO_TEXT =
-  'This session is around 310K tokens of context, past the ' +
-  '~300K soft ceiling where model recall degrades and every ' +
-  'turn re-reads a large prefix.' +
-  TAIL
+  'This session is around 310K tokens of context, past the 300K mark. ' +
+  'Wrap now. Start no new work. Hand running lanes over. ' +
+  'Run the wrap skill in chain mode: wrap with a handoff and continue in a ' +
+  'fresh background session. Skip this only if a wrap or chain already ' +
+  'happened or the owner declined this session.'
 
 function usageAt(read: () => number) {
   return () => ({ value: { context: { tokens: read(), window: 1000000, percent: 26 }, rateLimits: [] } })
@@ -246,7 +245,7 @@ test('each stage fires once as the context grows, and nothing after', async ($, 
   }
   expect(contexts.map((context) => context.length)).toEqual([1, 0, 1, 0, 0, 0])
   expect(contexts[0][0]).toMatch(/around 260K tokens/)
-  expect(contexts[2][0]).toMatch(/around 310K tokens of context, past the ~300K soft ceiling/)
+  expect(contexts[2][0]).toMatch(/around 310K tokens of context, past the 300K mark/)
   expect(stored.get('session')).toEqual({ isWrapDone: false, turnsCompleted: 0, isNudgeFired: true, isCeilingNudgeFired: true })
 })
 
@@ -320,4 +319,79 @@ test('a task notification carries the second stage', async ($, on) => {
     origin: { kind: 'task-notification' },
   })
   expect(contexts[0]).toEqual([STAGE_TWO_TEXT])
+})
+
+// Inside a turn no prompt arrives, so a tool's result carries the note. A Bash
+// call's `command` is the shell's, not a slash command.
+const BASH_CALL = { tool: 'Bash', command: 'ls' }
+
+function answerTools(on, answer: (e: any) => any = () => ({ result: 'ok' })) {
+  on('tool.call', ($, e) => answer(e))
+}
+
+test('one long turn gets each stage once, after a tool result', async ($, on) => {
+  let tokens = 200000
+  answerTools(on)
+  const { contexts, stored } = await start($, on, { onUsage: usageAt(() => tokens) })
+  await $.prompt.submit({ text: 'one long turn', wait: false })
+  const received: any[] = []
+  for (const size of [240000, 260000, 280000, 310000, 350000]) {
+    tokens = size
+    received.push((await $.tool.call(BASH_CALL as any)).context ?? [])
+  }
+  expect(received).toEqual([[], [STAGE_ONE_TEXT], [], [STAGE_TWO_TEXT], []])
+  await $.prompt.submit({ text: 'next', wait: false })
+  expect(contexts.map((context) => context.length)).toEqual([0, 0])
+  expect(stored.get('session')).toEqual({ isWrapDone: false, turnsCompleted: 0, isNudgeFired: true, isCeilingNudgeFired: true })
+})
+
+test('a stage sent with a prompt is not sent again after a tool result', async ($, on) => {
+  answerTools(on)
+  const { contexts } = await start($, on, { tokens: 310000 })
+  await $.prompt.submit({ text: 'one', wait: false })
+  const answer = await $.tool.call(BASH_CALL as any)
+  expect(contexts[0]).toEqual([STAGE_TWO_TEXT])
+  expect(answer.context ?? []).toEqual([])
+})
+
+test('the note joins what the tool result already carried and leaves the result alone', async ($, on) => {
+  answerTools(on, () => ({ result: 'listing', context: ['from elsewhere'] }))
+  await start($, on, { tokens: 310000 })
+  const answer = await $.tool.call(BASH_CALL as any)
+  expect(answer.result).toBe('listing')
+  expect(answer.context).toEqual(['from elsewhere', STAGE_TWO_TEXT])
+})
+
+test('parallel tool calls share one note', async ($, on) => {
+  answerTools(on)
+  await start($, on, { tokens: 310000 })
+  const answers = await Promise.all([1, 2, 3].map(() => $.tool.call(BASH_CALL as any)))
+  expect(answers.map((answer) => (answer.context ?? []).length).sort()).toEqual([0, 0, 1])
+})
+
+test('a denied tool call leaves the note for the next one', async ($, on) => {
+  let isDenied = true
+  answerTools(on, () => (isDenied ? { deny: 'refused' } : { result: 'ok' }))
+  await start($, on, { tokens: 310000 })
+  expect((await $.tool.call(BASH_CALL as any)).deny).toBe('refused')
+  isDenied = false
+  expect((await $.tool.call(BASH_CALL as any)).context).toEqual([STAGE_TWO_TEXT])
+})
+
+test('no note after a tool result once the wrap skill has started', async ($, on) => {
+  let tokens = 1000
+  answerTools(on)
+  await start($, on, { onUsage: usageAt(() => tokens) })
+  await $.prompt.submit({ text: '/wrap', wait: false })
+  await runWrapSkill($)
+  tokens = 310000
+  expect((await $.tool.call(BASH_CALL as any)).context ?? []).toEqual([])
+})
+
+test('a failing usage read returns the tool result as it is', async ($, on) => {
+  answerTools(on)
+  await start($, on, { onUsage: () => { throw new Error('usage unavailable') } })
+  const answer = await $.tool.call(BASH_CALL as any)
+  expect(answer.result).toBe('ok')
+  expect(answer.context ?? []).toEqual([])
 })

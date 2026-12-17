@@ -43,7 +43,7 @@ export const latch = {
   // Nudge state
   // Stage one (at the threshold) was sent, or stage two superseded it
   isNudgeFired: false,
-  // Stage two (past the soft ceiling) was sent
+  // Stage two (wrap now, past 300K) was sent
   isCeilingNudgeFired: false,
   // Held while a prompt carrying the nudge is still being accepted; not persisted
   nudgeReservation: null,

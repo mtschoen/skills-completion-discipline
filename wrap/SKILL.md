@@ -13,14 +13,14 @@ Use when the user says /wrap, "wrap up", "close out this session", "finish the s
 
 - User types `/wrap` or says some variant of "wrap up this session", "close out", "let's finish for the day". `/wrap --fast` runs the same procedure non-interactively (no questions, safe actions only) - see "Fast mode" below.
 - User explicitly asks you to update memory / save learnings / commit everything before exit.
-- In Claude Code, the owner requests a fresh-session chain, or the soft 250K wrap nudge has fired and the current ask or plan task reaches a natural stopping point. See "Chain mode" below.
+- In Claude Code, the owner requests a fresh-session chain, the soft 250K wrap nudge has fired and the current ask or plan task reaches a natural stopping point, or the 300K nudge says to wrap now. See "Chain mode" below.
 - In Claude Code, the `wrap` mod's idle check runs `/wrap --fast` on the owner's behalf when the session has sat idle near the prompt-cache cliff. That run is the owner's standing ask, configured once; treat it exactly like a typed `/wrap --fast`.
 
 ## When NOT to use
 
 - User is exiting quickly to restart the session, reboot the machine, or context-switch. Some exits are quick exits; those are not wraps.
 - Neither explicit wrap intent, the chain-mode stopping-point trigger, nor an idle-check run applies. The exit reminder only nudges the user.
-- During an unfinished ask or plan task after the soft 250K nudge. Finish that work before chaining; there is no hard context ceiling.
+- During an unfinished ask or plan task after the soft 250K nudge alone. Finish that work before chaining. The 300K nudge ends this exception: wrap now, start no new work, and hand running lanes over.
 
 ## Operating principles
 
@@ -77,7 +77,7 @@ A `--fast` run that finishes normally emits the **completed** closing sentinel (
 
 ## Chain mode
 
-In Claude Code, "wrap and keep going in a fresh session", "wrap and continue", "chain", or "hand off and keep going" selects **w** (wrap with handoff) plus chain mode. The soft 250K wrap nudge selects the same mode at the next natural stopping point, after the current ask or plan task finishes. It is not a hard ceiling; work that needs longer keeps going.
+In Claude Code, "wrap and keep going in a fresh session", "wrap and continue", "chain", or "hand off and keep going" selects **w** (wrap with handoff) plus chain mode. The soft 250K wrap nudge selects the same mode at the next natural stopping point, after the current ask or plan task finishes. The 300K nudge selects it at once: start no new work, and hand the unfinished ask and any running lanes over instead of waiting for them.
 
 Run the normal phases and write the handoff using `references/chain.md` in full. Before choosing a status, check the chain against its `goal` (`references/chain.md`, "Chain scope"): a chain whose goal is met ends `done` even with unrelated work left, and a chain whose remaining work serves a different goal re-scopes to a new chain name at link 1. A `blocked` or `done` chain stops without a successor. For `continue`, choose the successor harness and model, then follow the gates in "Automatic launch". Only Claude Code successors use the window or tmux launcher, `claude agents --json` confirmation and Claude fallback (`claude -n <chain>-<n+1> --model <model> --permission-mode <successor mode> <quoted resume prompt>`). For other targets follow "Printed command": leave the handoff pending for the owner and report the selected harness's command or the lack of a documented adapter. A chain that reaches its link budget pauses with an estimate of the links still needed, and the owner either authorizes more automatic links or continues in manual mode. On repeated wraps, check liveness before launching again.
 
@@ -105,7 +105,7 @@ Before scoping or sweeping anything, scan the conversation for asks the user mad
 
 **Do not ask a fork the invocation already answered - but say which branch you took.** If the user's own wording picked a branch - *"/wrap with a handoff"*, *"wrap it up and drop the rest"*, *"I'll finish this bit first, wrap the rest"* - take that branch and **say so in that same message, before Phase 1 starts**: which branch, and the wording that chose it. One line.
 
-Chain wording (or the soft nudge at a natural stopping point) selects **w plus chain mode**. Announce that branch, the asks being handed off, and any chain end or re-scope before Phase 1, as principle 9 requires. Write the chain handoff even when no asks remain, with status `done`; the stop rule then closes normally.
+Chain wording (or the 250K nudge at a natural stopping point, or the 300K nudge at once) selects **w plus chain mode**. Announce that branch, the asks being handed off, and any chain end or re-scope before Phase 1, as principle 9 requires. Write the chain handoff even when no asks remain, with status `done`; the stop rule then closes normally.
 
 The announcement is not bookkeeping. An unannounced branch is indistinguishable from Phase 0 being skipped entirely, and the user's only chance to correct a misread is *before* the work happens. Re-asking a question the user has already answered is ceremony (principle 9); taking the branch silently is worse than ceremony.
 
