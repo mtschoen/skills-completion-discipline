@@ -1,124 +1,123 @@
 # skills-completion-discipline - Test Report
 
-`2026-12-16T14:53:35-08:00`
+`2026-12-16T16:13:10-08:00`
 
 | Field | Value |
 |-------|-------|
 | **Status** | PASS |
 | **Mode** | best-effort |
-| **Tests** | machine-maintenance: 373 passed, 76 skipped, 0 failed; Python package plus the new disk-cache legs on real CPython 3.9.25 (`tests/test_mm_*.py`): 190 passed; project-maintenance: 24 passed, 29 subtests; wrap: 98 passed, 5 skipped; smoke-test: 17 passed, 21 subtests; docs-update and escalate-over-shortcut: no tests collected (exit 5, which CI tolerates) |
-| **Git** | base `731d0c6` (slice 1, pull request 149) plus this commit's changes |
-| **Platform** | Linux with Python 3.13.13 (repository venv) and cached CPython 3.9.25 for the floor leg; pwsh 7.6.5 present, but the win32-gated files still skip; native Windows not exercised; the macOS branches run on this Linux host by injecting the operating system into the section probes, not on native macOS |
+| **Tests** | machine-maintenance: 404 passed, 76 skipped, 0 failed; Python package plus the cleanup-guard legs on real CPython 3.9.25 (`tests/test_mm_*.py`): 218 passed; project-maintenance: 24 passed, 29 subtests; wrap: 98 passed, 5 skipped; smoke-test: 17 passed, 21 subtests; docs-update and escalate-over-shortcut: no tests collected (exit 5, which CI tolerates) |
+| **Git** | base `2d52120` (slice 2, pull request 151) plus this commit's changes |
+| **Platform** | Linux with Python 3.13.13 (borrowed slice-2 worktree venv; this worktree has no `.venv`) and cached CPython 3.9.25 for the floor leg; pwsh 7.6.5 present, but the win32-gated files still skip; native Windows not exercised; the macOS cleanup kinds run on this Linux host by injecting the operating system into the cleanup runner, not on native macOS |
 | **Coverage** | Not configured or measured; no coverage threshold changed |
-| **Lint** | ruff under `machine-maintenance/ruff.toml` (`target-version = "py39"`): `ruff check scripts tests` 0 findings; `ruff format --check scripts tests`: 36 files already formatted; Python 3.9 floor check: 17 of 17 files parse under both 3.13 and 3.9.25; markdownlint-cli2 0.20.0: 0 errors in 144 files; no shell script changed, so shellcheck is unaffected; `git diff --check` clean; 0 new suppressions or documented exceptions |
-| **Isolation** | pytest temporary directories; every section probe takes injected seams (the bounded runner, the tree measurer, the directory-existence check and the operating system), so all six sections, both the Linux and macOS branches and every ruling-2 cache kind run on Linux against temporary directories; the new tests spawn only `sys.executable` and inert PATH stubs, with `HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME` redirected under the temporary directory and the host cache-override variables scrubbed; the parity run was read-only against the real host into separate output directories under the lane-report directory, with no forge token, and the repos leg used a small synthetic root rather than scanning `$HOME` |
-| **Pre-existing failure** | None observed on this host under Python 3.13. Under 3.9 the whole machine-maintenance suite still cannot run, because `scripts/cleanup.sh` embeds a PEP 604 union annotation in a def signature, which raises `TypeError` at def time on 3.9; slice 3 removes it, and the 3.9 leg runs `tests/test_mm_*.py` until then |
+| **Lint** | ruff under `machine-maintenance/ruff.toml` (`target-version = "py39"`): `ruff check scripts tests` 0 findings; `ruff format --check scripts tests`: 41 files already formatted; Python 3.9 floor check: 21 of 21 files parse under both 3.13 and 3.9.25; markdownlint-cli2 0.20.0: 0 errors in the changed markdown (TEST-REPORT.md); no shell script changed, so shellcheck is unaffected; `git diff --check` clean; 0 new suppressions or documented exceptions |
+| **Isolation** | pytest temporary directories; `cleanup --execute` ran only against temporary directories and temporary git repositories the tests create, never against this machine's real caches, worktrees or processes; every guard takes the injectable bounded runner and the injected `Environment` (operating system, home, variables), so the macOS kinds and guard failures run in-process on Linux; the subprocess legs spawn only `sys.executable`, git and inert PATH stubs, with `HOME` and `XDG_CACHE_HOME` redirected under the temporary directory and the host cache-override variables scrubbed; the process-guard legs match a fixture file through a stub `pgrep`, never the real process table |
+| **Pre-existing failure** | None observed. `scripts/cleanup.sh` still embeds the PEP 604 annotation that raises `TypeError` at def time on 3.9, but no test runs cleanup.sh anymore, so nothing executes it; the 3.9 leg stays on `tests/test_mm_*.py` because the four Windows-scoped test modules still fail 3.9 import collection until slices 4 and 5 add their future imports |
 
 ## Commands
 
 ```bash
-.venv/bin/python -m pytest machine-maintenance/tests -q -p no:cacheprovider
-.venv/bin/python -m pytest project-maintenance/tests -q -p no:cacheprovider
-.venv/bin/python -m pytest wrap/tests -q -p no:cacheprovider
-.venv/bin/python -m pytest smoke-test/evals/ab -q -p no:cacheprovider
-.venv/bin/python -m pytest docs-update/evals --ignore=docs-update/evals/scenarios -q -p no:cacheprovider
-.venv/bin/python -m pytest escalate-over-shortcut/evals --ignore=escalate-over-shortcut/evals/scenarios -q -p no:cacheprovider
-(cd machine-maintenance && ../.venv/bin/ruff check scripts tests)
-(cd machine-maintenance && ../.venv/bin/ruff format --check scripts tests)
-.venv/bin/python ci/python-floor.py machine-maintenance/scripts
+V=~/skills-completion-discipline-worktrees/issue-145-slice2/.venv/bin
+$V/python -m pytest machine-maintenance/tests -q -p no:cacheprovider
+$V/python -m pytest project-maintenance/tests -q -p no:cacheprovider
+$V/python -m pytest wrap/tests -q -p no:cacheprovider
+$V/python -m pytest smoke-test/evals/ab -q -p no:cacheprovider
+$V/python -m pytest docs-update/evals --ignore=docs-update/evals/scenarios -q -p no:cacheprovider
+$V/python -m pytest escalate-over-shortcut/evals --ignore=escalate-over-shortcut/evals/scenarios -q -p no:cacheprovider
+(cd machine-maintenance && $V/ruff check scripts tests)
+(cd machine-maintenance && $V/ruff format --check scripts tests)
+$V/python ci/python-floor.py machine-maintenance/scripts
 /tmp/py39probe/bin/python ci/python-floor.py machine-maintenance/scripts
 (cd machine-maintenance && /tmp/py39probe/bin/python -m pytest tests/test_mm_*.py -q -p no:cacheprovider)
 npx --yes markdownlint-cli2@0.20.0 "TEST-REPORT.md"
 git diff --check
-# Parity, read-only against the real host, separate output directories, no forge token:
-bash machine-maintenance/scripts/audit.sh --sections disk,env,harness,os,processes --output-dir "$PARITY/sh" --skip-elevated
-.venv/bin/python machine-maintenance/scripts/mm.py audit --sections disk,env,harness,os,processes --output-dir "$PARITY/py" --skip-elevated
-bash machine-maintenance/scripts/audit.sh --sections repos --repo-roots "$PARITY/repos-root" --output-dir "$PARITY/repos-sh"
-.venv/bin/python machine-maintenance/scripts/mm.py audit --sections repos --repo-roots "$PARITY/repos-root" --output-dir "$PARITY/repos-py"
 ```
 
 ## Notes
 
-- Slice 2 of issue 145 implements the Unix audit sections: the six
-  `scripts/mm/sections/` modules (`disk`, `repos`, `processes`, `env`,
-  `harness`, `oshealth`), the cache-spec data table extracted to
-  `sections/cache_specs.py` to keep `disk.py` under the 500-line budget, and
-  `scripts/mm/osprobes/posix.py` (bounded journalctl, systemctl, ps, brew and
-  tmutil probes). `cli.py` dispatches the selected sections and prefixes each
-  clean and blocked line with its `[section]` tag. `audit.sh`, `cleanup.sh`,
-  the PowerShell files and `SKILL.md` are untouched and stay the documented
-  entry points until slice 6. `mm.py cleanup` still refuses until slice 3.
-- Added lines: 1,643 in `scripts/` and 538 in `tests/` (2,181 total, 143
-  deleted), under the 2,200 stop threshold. The implementation exceeds the
-  design's "about 1,300" estimate mainly because `cache_specs.py` carries the
-  Windows-shaped metadata (name, class, precondition, action, threshold,
-  rationale) for all 17 single-directory cache kinds, and the disk section
-  also enumerates Unity Editors and browser profile leaves.
-- On Windows the cli short-circuits every section to a blocked entry naming
-  slice 4, so the Unix probes never run against Windows paths; the Windows
-  branches arrive in slice 4. This is the only platform the cli still reports
-  as unimplemented.
-- Parity against `audit.sh` on this host (read-only, separate output dirs):
-  for `disk,env,harness,os,processes` every shared kind matched by count
-  (`cache_uv`, `cache_pip`, `cache_npm`, `cache_pnpm`, `linux_journal_vacuum`,
-  `orphan_processes`, `path_hygiene`, `systemd_failed_units`,
-  `harness_retired_model_ids`), and `mm.py` added only the ruling-2 kinds new
-  to Unix that are present on this host (`cache_go_mod`, `cache_nuget`,
-  `cache_nuget_http`, `cache_pnpm_http`, `cache_puppeteer`). For `repos` on a
-  small synthetic root the findings, their paths, the merge evidence
-  (`tip_sha`, `audited_head`, `audited_branch`, `merge_ref`, `merge_head`) and
-  `raw/repos.json` were identical. Evidence in `1452-parity/comparison.log`.
-- Differences from `audit.sh`, all either named by the design or forced by the
-  shared resolver and measurer: (1) cache paths come from `locations.py`
-  (tool query, then env override, then table) instead of hardcoded paths, so
-  `cache_pnpm` resolved to the real `pnpm store path`
-  (`.../pnpm/store/v11`) rather than audit.sh's `.../pnpm/store`, and the
-  evidence carries a `source:` tag; (2) sizes are `measure.py` apparent byte
-  totals (`st_size`) instead of `du -sk` block-rounded usage, so byte counts
-  differ for the same tree (already flagged in the slice 1 report); (3) an
-  absent cache is skipped with no entry, so the `cache_uv` "under threshold
-  (0 bytes)" clean line audit.sh emits for a missing uv cache is not emitted;
-  (4) `merge_proof` is added to every finding (design exception 1), which
-  `cleanup.sh` tolerates; (5) the orphan `action_on_approval` has no trailing
-  space; (6) the ruling-2 kinds use the Windows probe's `>=` threshold and
-  Format-Bytes evidence and emit an "under threshold" clean line, while the
-  four audit.sh package caches keep its strict `>` and raw-byte evidence;
-  (7) the unified Summary (design exception 3) replaces audit.sh's OS-and-count
-  Summary, and the Unix `raw/disk.json` keeps audit.sh's `{os, max_depth}`
-  shape with no cache census, so the Summary's cache bullet reads
-  "not reported" on Unix.
-- Test conversion: `test_audit_failures.py` and the Unix legs of
-  `test_audit_scripts.py` now invoke `mm.py audit`; the cleanup legs stay on
-  `cleanup.sh` until slice 3, and the worktree-guard cases feed `mm.py`'s
-  findings.json straight into `cleanup.sh` as a manifest, proving the record
-  contract is compatible. `test_audit_failures.py` gained
-  `from __future__ import annotations`. No assertion was weakened: the failed
-  `du` probe leg became a failed `measure_tree` walk (an unreadable inner
-  directory) asserting the same blocked-not-clean behavior; the harness
-  read-failure leg moved from a `grep` exit-2 stub to an unreadable config
-  file; the macOS process and SMART/clock legs moved from a stubbed `uname` to
-  direct section calls with an injected operating system, so macOS is covered
-  on Linux. Two audit.sh-internals legs were dropped as obsolete: the
-  `.findings.jsonl` publication destination (mm.py has no such temp file; the
-  other four destinations still prove publication failure returns nonzero) and
-  the external-python3 renderer-failure leg (mm.py renders in process, and the
-  publication-failure leg still proves a failure is never masked by a success
-  message).
-- Two slice-1 scaffold assertions in `test_mm_floor.py` pinned "every requested
-  section is blocked" and "no raw payload"; slice 2 replaces that behavior, so
-  they were rewritten to assert the new contract (selected sections publish a
-  raw payload, unselected ones do not, and a probe that cannot run with an
-  empty PATH reports blocked rather than clean). The floor-guard, ast-gate and
-  CLI-surface tests are unchanged.
-- New per-kind legs in `tests/test_mm_disk_caches.py` (39 cases) assert, for
-  every ruling-2 kind, the resolved path against a relocated cache root, the
-  threshold (over emits a finding, under emits the clean line), the `source:`
-  tag (env, table and query), `XDG_CACHE_HOME` respect, blocked-on-measure-
-  failure, blocked-on-unformable-location, the macOS column, the browser leaf
-  allowlist and the Unity Editor cap. The file matches `tests/test_mm_*.py`, so
-  the GitHub-hosted 3.9 leg now exercises the disk section under 3.9 too.
-- The audit is read-only: it deletes, prunes and fetches nothing, sends the
-  forge token nowhere (the Unix repos section still records only
-  `forge_token_set=yes|no`; the gated lookup is slice 4), and writes only under
-  `--output-dir`. Every probe runs through `proc.run_bounded` with a timeout
-  and fails closed to a blocked entry.
+- Slice 3 of issue 145 implements the shared cleanup core:
+  `scripts/mm/cleanup/runner.py` (manifest loop, classification gate, log
+  writer, exit statuses), `scripts/mm/cleanup/guards.py` (precondition
+  dispatch and the PR 140, 142, 143 re-checks), `scripts/mm/cleanup/handlers.py`
+  (per-kind execution for the Unix kinds), the `pgrep -f` probe in
+  `scripts/mm/osprobes/posix.py`, and the issue-104 item-7 argument
+  validation in `cli.py`. `mm.py cleanup --manifest F [--execute]` works on
+  Linux and macOS with the dry run as the default; on Windows cleanup keeps
+  refusing with a message naming slice 5 and `cleanup.ps1`. `cleanup.sh`,
+  `audit.sh`, the PowerShell files and `SKILL.md` are untouched and stay the
+  documented entry points until slice 6.
+- Every cleanup.sh guard exists in the Python version and fails closed: the
+  classification gate and its suggested-command message, the `uv cache clean`
+  trap, `process_stopped`/`no_uv_lock` with the anchored full-command-line
+  pgrep patterns, `worktree_clean` (dirty tree, admin-dir `locked`, `*.lock`,
+  audited HEAD, branch, merge ref and head, ancestry), `dir_empty`, the PR 142
+  cache binding (absolute, real directory, no symlink, and the tool's own
+  query must resolve to the approved path), the second-pass evidence and
+  `tip_sha` re-checks immediately before removal, the handler's lock
+  precheck, the single `--force` with Git's locked-tree fatal classified as a
+  refusal (PR 126), `temp_file` single-file unlink that refuses directories,
+  the exact-delete directory kinds, unknown-kind refusal while the rest of
+  the manifest runs, unknown-precondition refusal, the exit codes 0, 1, 2
+  with refusal outweighing failure, and the trailing `volume_free_space`
+  record. Log record keys, outcome values and reason strings match
+  cleanup.sh.
+- Test conversion: `test_cleanup_arguments.py`, the Unix legs of
+  `test_cache_target_binding.py`, `test_process_guards.py` and
+  `test_worktree_recheck.py`, `test_unix_worktree_lock.py`, the Unix cleanup
+  legs of `test_audit_scripts.py` and `_run_cleanup` in
+  `test_audit_failures.py` now invoke `[sys.executable, mm.py, cleanup]`;
+  the pwsh legs still exercise `cleanup.ps1` until slice 5. No assertion was
+  weakened. The only fixture change: the restricted-PATH legs no longer
+  symlink `python3`, `dirname` and `mkdir`, which only cleanup.sh spawned.
+- New tests: `test_mm_cleanup_guards.py` (27 cases) covers the guards the
+  inherited tests did not pin: the uv trap and its text-specificity,
+  `dir_empty` pass/block/missing, dry runs still evaluating preconditions,
+  unknown preconditions, `temp_file` symlink/missing/directory behavior, the
+  exact-delete kind against a tree, a file, a symlinked directory and a
+  missing target, unknown-kind continuation, exit-status precedence, the
+  single-object manifest, malformed and non-object manifests failing closed
+  before any action, the injected-macOS brew success and failure, the
+  cache-binding refusals for multi-line output, a relative reported path and
+  a failed query spawn, the `worktree_clean` missing-path refusal, the
+  fail-closed worktree verification on a git probe that cannot run, and the
+  runner's broad catch turning a crashing handler into a failed item while
+  the manifest continues. `test_worktree_recheck.py` gained the Unix
+  second-pass evidence and tip refusals (the Unix analogs of the two Windows
+  PR 140 tests), and `test_unix_worktree_lock.py` gained a handler
+  lock-precheck test whose git shim takes the lock at the ancestry check,
+  after the evidence re-check and before the precheck.
+- Mutation evidence, each mutation restored byte-identical afterwards:
+  disabling the worktree evidence re-check failed 10 tests; disabling the
+  `tip_sha` re-check failed `test_unix_tip_changed_since_audit_is_refusal`;
+  disabling the handler's `worktree_locked` precheck failed only the new
+  `test_unix_handler_rechecks_the_lock_before_removal` (the older late-lock
+  test stays green because Git's own fatal still refuses, which is why the
+  new test was needed); disabling the reported-versus-approved cache
+  comparison failed 2 binding tests; disabling the pgrep fail-closed
+  exit-code branch failed the three pgrep-error cases.
+- Differences from cleanup.sh, all fail-closed or untested-shell behavior: a
+  timed-out or unspawnable guard or handler check refuses or fails through
+  the bounded runner's error channel instead of raising, and a timed-out
+  removal check refuses rather than proceeding; a malformed manifest, or a
+  manifest holding a non-object item, exits 1 with a one-line error before
+  any action instead of a mid-run traceback; an unreadable `dir_empty`
+  directory skips the item instead of crashing; an unreadable volume at the
+  end marks the run failed instead of crashing. Record keys, outcomes,
+  messages and exit codes otherwise match cleanup.sh.
+- Added lines: 893 outside tests (cleanup package 733, `cli.py` +133/-22,
+  `posix.py` +17/-2, the `lint.yml` 3.9-leg comment +10/-8) and 886 in
+  tests, within the brief's about-800 expectation and 1,500 stop threshold.
+  Every module stays under 500 lines (`guards.py` 294, `runner.py` 240,
+  `handlers.py` 189, `cli.py` 287).
+- Slice 1/2 modules changed minimally, as the brief requires: `cli.py`
+  replaces the placeholder cleanup refusal with the real dispatch (its
+  docstring and the `--dry-run`/`--execute` destination change with it, and
+  its parser classes now carry cleanup.sh's error wording and exit-1
+  contract), and `osprobes/posix.py` adds the pgrep probe its docstring
+  already announced. The `lint.yml` 3.9-leg comment was updated to the
+  post-slice-3 truth; the leg itself is unchanged.
+- `test_mm_floor.py`'s slice-1 assertion "cleanup refuses until the shared
+  runner lands" pinned the placeholder this slice replaces; it became a
+  Windows-refusal test (in-process, injected `sys.platform`) asserting the
+  same honesty: exit 1, a message naming `cleanup.ps1`, and no
+  `cleanup-log.jsonl` written.

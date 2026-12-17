@@ -1,16 +1,16 @@
-"""cleanup.sh must validate its command line before it reads or deletes anything.
+"""`mm.py cleanup` must validate its command line before it reads or deletes.
 
 A flag that lost its operand, an unknown flag, and a missing manifest each used
 to reach a later check and report something other than the argument that was
 wrong, or to run with a default. These cases pin the explicit errors, `--help`,
-and the unchanged dry-run behavior. Every case runs against a temporary
-manifest and a temporary output directory, so no host cache, worktree, or forge
-is touched.
+and the unchanged dry-run behavior for the Python cleanup entry point, keeping
+every string the cleanup.sh argument tests pinned (issue 104 item 7, migration
+slice 3). Every case runs against a temporary manifest and a temporary output
+directory, so no host cache, worktree, or forge is touched.
 """
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -18,8 +18,13 @@ from pathlib import Path
 import pytest
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
-CLEANUP_SH = SCRIPTS_DIR / "cleanup.sh"
+MM_PY = SCRIPTS_DIR / "mm.py"
 PROCESS_TIMEOUT = int(os.environ.get("MACHINE_MAINTENANCE_TEST_TIMEOUT", "120"))
+
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Unix cleanup runs on Linux/macOS; Windows cleanup arrives in slice 5",
+)
 
 # Flags that take an operand, and the flags they can swallow when the operand
 # is left out.
@@ -36,21 +41,10 @@ SWALLOWED = [
 UNKNOWN = ["--frobnicate", "-x", "--dryrun", "--Execute=true", "manifest.json"]
 
 
-def _bash() -> str:
-    if sys.platform == "win32":
-        git_bash = Path(r"C:\Program Files\Git\bin\bash.exe")
-        if git_bash.is_file():
-            return str(git_bash)
-    resolved = shutil.which("bash")
-    if resolved:
-        return resolved
-    pytest.skip("bash not found on PATH")
-
-
 def _run(tmp_path: Path, arguments: list[str]) -> subprocess.CompletedProcess:
     environment = {**os.environ, "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1"}
     return subprocess.run(
-        [_bash(), str(CLEANUP_SH), *arguments],
+        [sys.executable, str(MM_PY), "cleanup", *arguments],
         capture_output=True,
         text=True,
         check=False,
@@ -182,8 +176,8 @@ def test_bad_arguments_never_reach_the_manifest(
     assert not output_dir.exists(), f"{arguments} created the output directory"
 
 
-def test_uncreatable_output_directory_stops_before_the_reader(tmp_path: Path) -> None:
-    """`set -e` must abort on a failed mkdir instead of running the reader."""
+def test_uncreatable_output_directory_stops_before_the_runner(tmp_path: Path) -> None:
+    """A failed output-directory creation must abort without a traceback."""
     manifest, _target = _manifest(tmp_path)
     blocker = tmp_path / "not-a-directory"
     blocker.write_text("blocks mkdir", encoding="utf-8")

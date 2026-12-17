@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
+MM_PY = SCRIPTS_DIR / "mm.py"
 PROCESS_TIMEOUT = 120
 SENTINEL = "sentinel.whl"
 
@@ -36,7 +37,7 @@ SCENARIOS = list(EXPECTED)
 
 RUNNERS = [
     pytest.param(
-        "bash",
+        "python",
         marks=pytest.mark.skipif(
             sys.platform == "win32",
             reason="Unix cleanup runs on Linux/macOS",
@@ -232,15 +233,16 @@ def _run_cleanup(
     manifest.write_text(json.dumps(items), encoding="utf-8")
     command = (
         [
-            _tool("bash"),
-            str(SCRIPTS_DIR / "cleanup.sh"),
+            sys.executable,
+            str(MM_PY),
+            "cleanup",
             "--manifest",
             str(manifest),
             "--output-dir",
             str(output),
             "--execute",
         ]
-        if runner == "bash"
+        if runner == "python"
         else [
             _tool("pwsh"),
             "-NoProfile",

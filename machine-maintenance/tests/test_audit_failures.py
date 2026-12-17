@@ -592,8 +592,9 @@ def _run_cleanup(
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
-            shutil.which("bash") or "/bin/bash",
-            str(SKILL_DIR / "scripts" / "cleanup.sh"),
+            sys.executable,
+            str(SKILL_DIR / "scripts" / "mm.py"),
+            "cleanup",
             "--manifest",
             str(manifest),
             "--execute",
@@ -621,7 +622,6 @@ def test_cleanup_command_failure_is_retained_and_fails_overall_status(
     tmp_path: Path,
 ) -> None:
     command_dir = _command_directory(tmp_path)
-    (command_dir / "dirname").symlink_to(shutil.which("dirname"))
     _write_command(
         command_dir,
         "git",
@@ -657,7 +657,6 @@ def test_cleanup_launch_failure_preserves_evidence_and_later_actions(
     tmp_path: Path,
 ) -> None:
     command_dir = _command_directory(tmp_path)
-    (command_dir / "dirname").symlink_to(shutil.which("dirname"))
     scratch_file = tmp_path / "scratch.tmp"
     scratch_file.write_text("scratch", encoding="utf-8")
     manifest = tmp_path / "manifest.json"

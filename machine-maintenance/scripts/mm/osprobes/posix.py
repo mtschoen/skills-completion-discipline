@@ -7,14 +7,15 @@ read as clean (design spec section 3, PR 55 semantics). The returned message
 bodies carry no ``[section]`` prefix; the calling section adds it with
 :func:`mm.findings.section_line`.
 
-``pgrep`` joins this module in migration slice 3, when the cleanup process
-guard needs it; slice 2 is audit only.
+``pgrep`` serves the cleanup process guard (PR 143, migration slice 3): its
+exit codes are evidence the guard in ``mm.cleanup.guards`` interprets, so the
+raw bounded result is returned unchanged.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from ..proc import DEFAULT_TIMEOUT_SECONDS, ProcResult, run_bounded
 
@@ -99,6 +100,24 @@ def ps_orphan_pids(runner: Runner = run_bounded) -> tuple[list[str], str]:
         if ppid == "1" and tty == "?" and comm in ORPHAN_COMMANDS:
             pids.append(pid)
     return pids, ""
+
+
+PGREP_TIMEOUT_SECONDS = 30.0
+
+
+def pgrep_full_match(
+    pattern: str,
+    runner: Runner = run_bounded,
+    env: Mapping[str, str] | None = None,
+) -> ProcResult:
+    """``pgrep -f PATTERN`` for the cleanup process guard (PR 143).
+
+    Exit 0 means at least one full command line matched the anchored pattern,
+    1 means none did, and any other exit, spawn failure or timeout arrives as
+    a non-ok result that the guard treats as a failed inspection: refuse the
+    item, never proceed.
+    """
+    return runner(("pgrep", "-f", pattern), timeout=PGREP_TIMEOUT_SECONDS, env=env)
 
 
 def brew_cleanup_preview(runner: Runner = run_bounded) -> tuple[str, bool]:

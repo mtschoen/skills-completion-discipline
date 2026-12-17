@@ -1,13 +1,15 @@
 """Command line surface for the Python machine-maintenance implementation.
 
-Slice 2 of issue 145 implements the six Unix audit sections:
-
-- ``audit`` publishes the documented artifacts and ``raw`` section payloads on
-  Linux and macOS. Windows section probes stay blocked until migration slice 4
-  so an unimplemented probe never reports a clean result.
-- ``cleanup`` refuses to run at all until migration slice 3 lands
-  ``cleanup/runner.py``. A runner with no handlers must not write
-  ``cleanup-log.jsonl`` records that read like real cleanup results.
+- ``audit`` (slice 2 of issue 145) publishes the documented artifacts and
+  ``raw`` section payloads on Linux and macOS. Windows section probes stay
+  blocked until migration slice 4 so an unimplemented probe never reports a
+  clean result.
+- ``cleanup`` (slice 3) validates its whole command line before it reads the
+  manifest, keeps cleanup.sh's pinned error strings and exit-1 contract for a
+  bad command line (issue 104 item 7), and runs the shared manifest loop in
+  ``cleanup/runner.py`` on Linux and macOS with a dry run as the default. On
+  Windows cleanup keeps refusing with a clear message until migration slice 5
+  lands the Windows kinds and the reparse-ancestor binding.
 
 ``scripts/audit.sh``, ``audit.ps1``, ``cleanup.sh`` and ``cleanup.ps1`` stay
 the entry points SKILL.md documents until migration slice 6.
@@ -19,8 +21,10 @@ import argparse
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import NoReturn
 
 from . import findings, locations
+from .cleanup import runner as cleanup_runner
 from .sections import SectionResult, disk, env, harness, oshealth, processes, repos
 
 DEFAULT_SECTIONS = ("disk", "repos", "processes", "env", "harness", "os")
@@ -31,12 +35,60 @@ WINDOWS_UNIMPLEMENTED = (
     "Section probe is not implemented for Windows yet (issue 145 migration "
     "slice 4); run scripts/audit.ps1 for this section"
 )
-UNIMPLEMENTED_CLEANUP = (
-    "Error: the Python cleanup runner is not implemented yet (issue 145 "
-    "migration slice 3). Run scripts/cleanup.sh or scripts/cleanup.ps1 for "
-    "this manifest."
+WINDOWS_CLEANUP_UNIMPLEMENTED = (
+    "Error: the Python cleanup runner does not handle Windows yet (issue 145 "
+    "migration slice 5). Run scripts/cleanup.ps1 for this manifest."
 )
 PUBLISH_FAILED = "Audit failed due to output publication errors."
+
+CLEANUP_USAGE = """\
+Usage: mm.py cleanup --manifest FILE [--output-dir DIR] [--dry-run | --execute]
+
+Runs the safe-mechanical items of an approved manifest whose preconditions pass.
+Defaults to a dry run; nothing is read or deleted until the whole command line
+is accepted.
+
+  --manifest, -Manifest FILE    Approved findings manifest (JSON). Required.
+  --output-dir, -OutputDir DIR  Directory for cleanup-log.jsonl.
+                                Defaults to the manifest's directory.
+  --dry-run, -DryRun            Log what would happen without changing anything.
+  --execute, -Execute           Apply the approved items.
+  --help, -h                    Print this message and exit 0.
+
+Exits 2 if any item was refused, 1 if any action failed and none was refused,
+and 0 otherwise. An invalid command line exits 1 before the manifest is read.
+"""
+
+
+def translate_parse_error(message: str) -> str:
+    """argparse wording mapped onto the error strings cleanup.sh pins."""
+    if message.startswith("unrecognized arguments:"):
+        return f"Unknown argument: {message.split(':', 1)[1].strip()}"
+    if message.startswith("argument ") and message.endswith("expected one argument"):
+        # A flag-shaped operand is a missing operand, not a value: the error
+        # names the flag that lost its operand (issue 104 item 7).
+        options = message[len("argument ") :].rsplit(":", 1)[0]
+        return f"Error: {options} requires a value."
+    if message.startswith("the following arguments are required:"):
+        required = message.split(":", 1)[1].strip()
+        if "--manifest" in required:
+            return "Error: --manifest / -Manifest is required."
+        return f"Error: {required} is required."
+    return f"Error: {message}"
+
+
+class CompatParser(argparse.ArgumentParser):
+    """Parser with cleanup.sh's error contract: named errors, exit status 1."""
+
+    def error(self, message: str) -> NoReturn:
+        self.exit(EXIT_ERROR, f"{translate_parse_error(message)}\n")
+
+
+class CleanupHelpFormatter(argparse.HelpFormatter):
+    """Renders cleanup.sh's usage text verbatim for ``cleanup --help``."""
+
+    def format_help(self) -> str:
+        return CLEANUP_USAGE
 
 
 def normalize_sections(value: str) -> tuple[str, ...]:
@@ -60,14 +112,16 @@ def normalize_sections(value: str) -> tuple[str, ...]:
 
 def build_parser() -> argparse.ArgumentParser:
     """The documented flags, in both the Unix and the PowerShell spelling."""
-    parser = argparse.ArgumentParser(
+    parser = CompatParser(
         prog="mm.py",
         description=(
             "Read-only host maintenance audit and manifest-driven cleanup "
             "for Linux, macOS and Windows."
         ),
     )
-    subcommands = parser.add_subparsers(dest="command", required=True)
+    subcommands = parser.add_subparsers(
+        dest="command", required=True, parser_class=CompatParser
+    )
     audit = subcommands.add_parser("audit", help="read-only host audit")
     audit.add_argument("--output-dir", "-OutputDir", dest="output_dir", required=True)
     audit.add_argument(
@@ -93,12 +147,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     audit.add_argument("--json", "-Json", dest="as_json", action="store_true")
     cleanup = subcommands.add_parser(
-        "cleanup", help="manifest-driven cleanup, dry run by default"
+        "cleanup",
+        help="manifest-driven cleanup, dry run by default",
+        formatter_class=CleanupHelpFormatter,
     )
-    cleanup.add_argument("--manifest", "-Manifest", dest="manifest", required=True)
-    cleanup.add_argument("--output-dir", "-OutputDir", dest="output_dir", default="")
-    cleanup.add_argument("--dry-run", "-DryRun", dest="dry_run", action="store_true")
-    cleanup.add_argument("--execute", "-Execute", dest="execute", action="store_true")
+    # --manifest is validated in _cleanup, not by argparse's required=True:
+    # a required-argument error would fire inside the subparser before the top
+    # parser reports an unknown argument, and cleanup.sh reports the unknown
+    # argument first ("Unknown argument: --frobnicate", not a missing
+    # manifest).
+    cleanup.add_argument("--manifest", "-Manifest", dest="manifest", default=None)
+    cleanup.add_argument("--output-dir", "-OutputDir", dest="output_dir", default=None)
+    # Both mode flags write one destination so the last flag on the command
+    # line wins, exactly as cleanup.sh's EXECUTE variable does; the default
+    # stays a dry run.
+    cleanup.add_argument(
+        "--dry-run", "-DryRun", dest="execute", action="store_false", default=False
+    )
+    cleanup.add_argument(
+        "--execute", "-Execute", dest="execute", action="store_true", default=False
+    )
     return parser
 
 
@@ -163,9 +231,52 @@ def _audit(namespace: argparse.Namespace) -> int:
 
 
 def _cleanup(namespace: argparse.Namespace) -> int:
-    """Refuse until the shared runner exists; never write log records."""
-    print(UNIMPLEMENTED_CLEANUP, file=sys.stderr)
-    return EXIT_ERROR
+    """Validate the operands, then run the manifest loop on Unix.
+
+    The command line is fully accepted before the manifest is read or the
+    output directory is created, and every refusal names the operand that is
+    wrong, keeping cleanup.sh's contract (issue 104 item 7).
+    """
+    environment = locations.host_environment()
+    if environment.os_name == "windows":
+        # Slice 5 ports the Windows kinds and the reparse-ancestor binding;
+        # until then cleanup refuses on Windows rather than running the Unix
+        # handlers against Windows paths.
+        print(WINDOWS_CLEANUP_UNIMPLEMENTED, file=sys.stderr)
+        return EXIT_ERROR
+    if namespace.manifest is None:
+        print("Error: --manifest / -Manifest is required.", file=sys.stderr)
+        return EXIT_ERROR
+    if not namespace.manifest:
+        print("Error: --manifest requires a value.", file=sys.stderr)
+        return EXIT_ERROR
+    if namespace.output_dir is not None and not namespace.output_dir:
+        print("Error: --output-dir requires a value.", file=sys.stderr)
+        return EXIT_ERROR
+    manifest = Path(namespace.manifest)
+    if not manifest.is_file():
+        print(
+            f"Error: manifest not found or not a file: {namespace.manifest}",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    output_dir = (
+        manifest.parent if namespace.output_dir is None else Path(namespace.output_dir)
+    )
+    try:
+        output_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        print(
+            f"Error: cannot create output directory {output_dir}: {exc}",
+            file=sys.stderr,
+        )
+        return EXIT_ERROR
+    return cleanup_runner.run(
+        manifest_path=manifest,
+        log_path=output_dir / "cleanup-log.jsonl",
+        execute=namespace.execute,
+        environment=environment,
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

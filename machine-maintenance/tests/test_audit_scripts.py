@@ -440,7 +440,14 @@ def test_unix_audit_and_cleanup(tmp_path: Path) -> None:
     )
 
     dry = subprocess.run(
-        [bash, str(CLEANUP_SH), "--manifest", str(manifest), "--dry-run"],
+        [
+            sys.executable,
+            str(MM_PY),
+            "cleanup",
+            "--manifest",
+            str(manifest),
+            "--dry-run",
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -450,7 +457,14 @@ def test_unix_audit_and_cleanup(tmp_path: Path) -> None:
     assert target_file.exists()
 
     exe = subprocess.run(
-        [bash, str(CLEANUP_SH), "--manifest", str(manifest), "--execute"],
+        [
+            sys.executable,
+            str(MM_PY),
+            "cleanup",
+            "--manifest",
+            str(manifest),
+            "--execute",
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -462,13 +476,13 @@ def test_unix_audit_and_cleanup(tmp_path: Path) -> None:
     # Missing option operands must be rejected instead of looping forever (F14/F31)
     for option in ("--manifest", "--output-dir"):
         bad = subprocess.run(
-            [bash, str(CLEANUP_SH), option],
+            [sys.executable, str(MM_PY), "cleanup", option],
             capture_output=True,
             text=True,
             check=False,
             timeout=10,
         )
-        assert bad.returncode != 0, f"cleanup.sh {option} without operand must fail"
+        assert bad.returncode != 0, f"mm.py cleanup {option} without operand must fail"
     for option in (
         "--output-dir",
         "--sections",
@@ -514,7 +528,14 @@ def test_unix_audit_and_cleanup(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     refused_pkg = subprocess.run(
-        [bash, str(CLEANUP_SH), "--manifest", str(pkg_manifest), "--execute"],
+        [
+            sys.executable,
+            str(MM_PY),
+            "cleanup",
+            "--manifest",
+            str(pkg_manifest),
+            "--execute",
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -554,7 +575,14 @@ def test_unix_audit_and_cleanup(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     refused_kind = subprocess.run(
-        [bash, str(CLEANUP_SH), "--manifest", str(mystery_manifest), "--execute"],
+        [
+            sys.executable,
+            str(MM_PY),
+            "cleanup",
+            "--manifest",
+            str(mystery_manifest),
+            "--execute",
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -597,7 +625,14 @@ def test_unix_audit_and_cleanup(tmp_path: Path) -> None:
     )
     guard_env = {**os.environ, "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}"}
     guarded = subprocess.run(
-        [bash, str(CLEANUP_SH), "--manifest", str(guard_manifest), "--execute"],
+        [
+            sys.executable,
+            str(MM_PY),
+            "cleanup",
+            "--manifest",
+            str(guard_manifest),
+            "--execute",
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -697,7 +732,14 @@ def _run_worktree_guard_cases(bash: str, tmp_path: Path) -> None:
     stale_manifest.write_text(json.dumps([merged[str(wt_merged)]]), encoding="utf-8")
     commit_empty(wt_merged, "post-audit")
     stale = subprocess.run(
-        [bash, str(CLEANUP_SH), "--manifest", str(stale_manifest), "--execute"],
+        [
+            sys.executable,
+            str(MM_PY),
+            "cleanup",
+            "--manifest",
+            str(stale_manifest),
+            "--execute",
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -723,7 +765,14 @@ def _run_worktree_guard_cases(bash: str, tmp_path: Path) -> None:
     locked_manifest = tmp_path / "locked-manifest.json"
     locked_manifest.write_text(json.dumps([locked_item]), encoding="utf-8")
     locked = subprocess.run(
-        [bash, str(CLEANUP_SH), "--manifest", str(locked_manifest), "--execute"],
+        [
+            sys.executable,
+            str(MM_PY),
+            "cleanup",
+            "--manifest",
+            str(locked_manifest),
+            "--execute",
+        ],
         capture_output=True,
         text=True,
         check=False,
@@ -735,7 +784,14 @@ def _run_worktree_guard_cases(bash: str, tmp_path: Path) -> None:
     # Fresh evidence and unlocked: removal succeeds, collateral worktrees survive
     run_git("-C", str(repo), "worktree", "unlock", str(wt_merged))
     fresh = subprocess.run(
-        [bash, str(CLEANUP_SH), "--manifest", str(locked_manifest), "--execute"],
+        [
+            sys.executable,
+            str(MM_PY),
+            "cleanup",
+            "--manifest",
+            str(locked_manifest),
+            "--execute",
+        ],
         capture_output=True,
         text=True,
         check=False,

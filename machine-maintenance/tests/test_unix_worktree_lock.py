@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
+MM_PY = SCRIPTS_DIR / "mm.py"
 PROCESS_TIMEOUT = 120
 
 pytestmark = pytest.mark.skipif(
@@ -19,6 +20,18 @@ pytestmark = pytest.mark.skipif(
 LOCK_ON_REMOVE_SHIM = """#!/usr/bin/env bash
 if [[ "$2" == "$MM_LOCK_ON_REMOVE" && "$3" == worktree && "$4" == remove ]]; then
     "$MM_REAL_GIT" -C "$MM_LOCK_ON_REMOVE" worktree lock "$MM_LOCK_ON_REMOVE" || exit 99
+    touch "$MM_LOCK_RECEIPT"
+fi
+exec "$MM_REAL_GIT" "$@"
+"""
+
+# Takes the lock when Git checks the merge ancestry, which is the last call of
+# the cleanup evidence re-check: the lock lands after that re-check but before
+# the handler's own lock precheck, proving the precheck refuses on its own
+# instead of relying on Git's locked-tree fatal.
+LOCK_AFTER_VERIFY_SHIM = """#!/usr/bin/env bash
+if [[ "$3" == merge-base && "$4" == --is-ancestor && ! -e "$MM_LOCK_RECEIPT" ]]; then
+    "$MM_REAL_GIT" -C "$MM_LOCK_AFTER_VERIFY" worktree lock "$MM_LOCK_AFTER_VERIFY" || exit 99
     touch "$MM_LOCK_RECEIPT"
 fi
 exec "$MM_REAL_GIT" "$@"
@@ -164,8 +177,9 @@ def test_unix_removal_keeps_lock_taken_after_audit(
     cleanup_output = tmp_path / "cleanup"
     cleanup = subprocess.run(
         [
-            bash,
-            str(SCRIPTS_DIR / "cleanup.sh"),
+            sys.executable,
+            str(MM_PY),
+            "cleanup",
             "--manifest",
             str(manifest),
             "--output-dir",
@@ -217,3 +231,86 @@ def test_unix_removal_keeps_lock_taken_after_audit(
         cleanup.stderr,
         records,
     )
+
+
+def test_unix_handler_rechecks_the_lock_before_removal(
+    tmp_path: Path,
+    merged_worktrees: tuple[dict[str, str], Path, dict[str, Path]],
+) -> None:
+    """The removal precheck refuses a lock taken after the evidence re-check.
+
+    The shim locks the worktree on the ancestry check, the last git call of
+    the evidence re-check, so the refusal must come from the handler's own
+    ``worktree_locked`` precheck, not from Git's locked-tree fatal.
+    """
+    environment, repository, worktrees = merged_worktrees
+    worktree = worktrees["cleanup-late-lock"]
+    head = subprocess.run(
+        [environment["MM_REAL_GIT"], "-C", str(worktree), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=environment,
+        timeout=PROCESS_TIMEOUT,
+    ).stdout.strip()
+    item = {
+        "kind": "worktree_merged_clean",
+        "what": "Handler lock re-check",
+        "path": str(worktree),
+        "action": f"git worktree remove --force {worktree}",
+        "classification": "safe-mechanical",
+        "precondition": "none",
+        "tip_sha": head,
+        "audited_head": head,
+        "audited_branch": "",
+        "merge_ref": "refs/remotes/origin/main",
+        "merge_head": head,
+    }
+    shim_directory = tmp_path / "shim"
+    shim_directory.mkdir()
+    shim = shim_directory / "git"
+    shim.write_text(LOCK_AFTER_VERIFY_SHIM, encoding="utf-8")
+    shim.chmod(0o755)
+    receipt = tmp_path / "lock-receipt"
+    manifest = tmp_path / "manifest-handler-lock.json"
+    manifest.write_text(json.dumps([item]), encoding="utf-8")
+    cleanup_output = tmp_path / "cleanup-handler-lock"
+    cleanup = subprocess.run(
+        [
+            sys.executable,
+            str(MM_PY),
+            "cleanup",
+            "--manifest",
+            str(manifest),
+            "--output-dir",
+            str(cleanup_output),
+            "--execute",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={
+            **environment,
+            "PATH": f"{shim_directory}{os.pathsep}{environment['PATH']}",
+            "MM_LOCK_AFTER_VERIFY": str(worktree),
+            "MM_LOCK_RECEIPT": str(receipt),
+        },
+        timeout=PROCESS_TIMEOUT,
+    )
+    records = {
+        record["path"]: record
+        for record in (
+            json.loads(line)
+            for line in (cleanup_output / "cleanup-log.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+            if line
+        )
+        if record["kind"] == "worktree_merged_clean"
+    }
+    registered = _registered(environment, repository)
+    assert receipt.exists(), "The shim never took the lock"
+    assert cleanup.returncode == 2, (cleanup.stdout, cleanup.stderr, records)
+    assert records[str(worktree)]["outcome"] == "refused", records
+    assert records[str(worktree)]["stderr"] == "Worktree is locked; refusing removal"
+    assert worktree.is_dir() and str(worktree) in registered

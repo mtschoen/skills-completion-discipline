@@ -4,8 +4,9 @@ These tests pin the three mechanical gates the design spec section 5 asks for
 (guard region, ast floor check, ruff py39 target) and the honest boundary of the
 two subcommands. Slice 2 of issue 145 implements the Unix audit sections, so
 ``audit`` now runs real probes: a probe that cannot run reports blocked and
-never clean, and each selected section publishes a raw payload. ``cleanup``
-still refuses to run until migration slice 3 lands the runner.
+never clean, and each selected section publishes a raw payload. Slice 3 lands
+the shared cleanup runner for Linux and macOS; on Windows ``cleanup`` keeps
+refusing until migration slice 5 lands the Windows kinds.
 """
 
 from __future__ import annotations
@@ -233,19 +234,28 @@ def test_audit_requires_an_output_directory(tmp_path: Path) -> None:
     assert "output-dir" in (result.stderr + result.stdout)
 
 
-def test_cleanup_refuses_until_the_shared_runner_lands(tmp_path: Path) -> None:
-    """A not-implemented runner must not write records that look real."""
+def test_cleanup_refuses_on_windows_until_slice_5(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The Windows refusal must name the script and write no log records."""
+    from mm import cli
+
     manifest = tmp_path / "manifest.json"
     manifest.write_text(
         json.dumps([{"kind": "cache_pip", "classification": "safe-mechanical"}]),
         encoding="utf-8",
     )
-    result = _run_shim(
-        tmp_path, "cleanup", "--manifest", str(manifest), "--output-dir", str(tmp_path)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    status = cli.main(
+        ["cleanup", "--manifest", str(manifest), "--output-dir", str(tmp_path)]
     )
-    assert result.returncode == 1, result.stdout
-    assert "cleanup" in result.stderr
-    assert "145" in result.stderr
+    captured = capsys.readouterr()
+    assert status == 1
+    assert "cleanup.ps1" in captured.err
+    assert "145" in captured.err
     assert not (tmp_path / "cleanup-log.jsonl").exists()
 
 

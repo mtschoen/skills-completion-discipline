@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
+MM_PY = SCRIPTS_DIR / "mm.py"
 PROCESS_TIMEOUT = 120
 
 
@@ -78,7 +79,7 @@ def audited_worktree(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
     "runner",
     [
         pytest.param(
-            "bash",
+            "python",
             marks=pytest.mark.skipif(
                 sys.platform == "win32",
                 reason="Unix cleanup runs on Linux/macOS",
@@ -194,15 +195,16 @@ def test_cleanup_rechecks_audited_worktree_identity(
     manifest.write_text(json.dumps([item]), encoding="utf-8")
     command = (
         [
-            _tool("bash"),
-            str(SCRIPTS_DIR / "cleanup.sh"),
+            sys.executable,
+            str(MM_PY),
+            "cleanup",
             "--manifest",
             str(manifest),
             "--output-dir",
             str(output),
             "--execute",
         ]
-        if runner == "bash"
+        if runner == "python"
         else [
             _tool("pwsh"),
             "-NoProfile",
@@ -244,6 +246,71 @@ def test_cleanup_rechecks_audited_worktree_identity(
         assert worktree.exists()
         assert worktree_record["outcome"] == "skipped_precondition"
         assert worktree_record["stderr"]
+
+
+def _run_python_cleanup(
+    item: dict, tmp_path: Path, name: str
+) -> tuple[subprocess.CompletedProcess, list[dict]]:
+    manifest = tmp_path / f"manifest-{name}.json"
+    output = tmp_path / f"output-{name}"
+    manifest.write_text(json.dumps([item]), encoding="utf-8")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(MM_PY),
+            "cleanup",
+            "--manifest",
+            str(manifest),
+            "--output-dir",
+            str(output),
+            "--execute",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=PROCESS_TIMEOUT,
+        env={**os.environ, "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1"},
+    )
+    records = [
+        json.loads(line)
+        for line in (output / "cleanup-log.jsonl")
+        .read_text(encoding="utf-8-sig")
+        .splitlines()
+        if line
+    ]
+    return result, records
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix cleanup runs on Linux/macOS")
+def test_unix_second_pass_evidence_failure_is_refusal_issue_140(
+    audited_worktree: tuple[Path, Path, dict[str, str]], tmp_path: Path
+) -> None:
+    """The handler re-checks the audit evidence even with preconditions off."""
+    _, worktree, item = audited_worktree
+    item["precondition"] = "none"
+    item["audited_head"] = "0" * 40
+    result, records = _run_python_cleanup(item, tmp_path, "late-refusal")
+    assert result.returncode == 2, result.stderr
+    assert records[0]["outcome"] == "refused"
+    assert (
+        "Worktree evidence missing or changed: audited_head" in records[0]["stderr"]
+    ), records[0]
+    assert worktree.exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Unix cleanup runs on Linux/macOS")
+def test_unix_tip_changed_since_audit_is_refusal(
+    audited_worktree: tuple[Path, Path, dict[str, str]], tmp_path: Path
+) -> None:
+    """The tip_sha re-check pins the exact commit the audit saw."""
+    _, worktree, item = audited_worktree
+    item["precondition"] = "none"
+    item["tip_sha"] = "0" * 40
+    result, records = _run_python_cleanup(item, tmp_path, "stale-tip")
+    assert result.returncode == 2, result.stderr
+    assert records[0]["outcome"] == "refused"
+    assert "Worktree tip changed since audit" in records[0]["stderr"], records[0]
+    assert worktree.exists()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Unix audit")

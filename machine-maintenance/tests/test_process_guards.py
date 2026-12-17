@@ -7,8 +7,9 @@ PowerShell side fakes the CIM listing by appending an override of
 cases run under pwsh on any host and need no real long-lived processes.
 """
 
+from __future__ import annotations
+
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -26,7 +27,7 @@ from test_cache_target_binding import (
 
 RUNNERS = [
     pytest.param(
-        "bash",
+        "python",
         marks=pytest.mark.skipif(
             sys.platform == "win32",
             reason="Unix cleanup runs on Linux/macOS",
@@ -34,6 +35,8 @@ RUNNERS = [
     ),
     "pwsh",
 ]
+
+MM_PY = SCRIPTS_DIR / "mm.py"
 
 TOOLS = ("pip", "npm", "uv", "pnpm")
 
@@ -296,7 +299,7 @@ def _read_records(output: Path) -> list[dict]:
     return [record for record in records if "outcome" in record]
 
 
-def _run_bash(
+def _run_python(
     items: list[dict],
     tmp_path: Path,
     bin_dir: Path,
@@ -312,8 +315,9 @@ def _run_bash(
     env.update(extra_env or {})
     result = subprocess.run(
         [
-            _tool("bash"),
-            str(SCRIPTS_DIR / "cleanup.sh"),
+            sys.executable,
+            str(MM_PY),
+            "cleanup",
             "--manifest",
             str(manifest),
             "--output-dir",
@@ -386,7 +390,7 @@ def test_unix_runtime_hosted_process_blocks_cache_cleanup(
     bin_dir = _prepare_bin_dir(tmp_path)
     fixture = _write_fixture(tmp_path, case, "".join(f"{line}\n" for line in lines))
     item, approved = _guarded_cache_item(tmp_path, tool, precondition)
-    result, records = _run_bash([item], tmp_path, bin_dir, case, fixture)
+    result, records = _run_python([item], tmp_path, bin_dir, case, fixture)
     assert records[0]["outcome"] == "skipped_precondition", (records, result.stderr)
     assert reason in records[0]["stderr"], records[0]
     assert result.returncode == 0, result.stderr
@@ -400,7 +404,7 @@ def test_unix_unrelated_process_allows_cleanup(tmp_path: Path, case: str) -> Non
     bin_dir = _prepare_bin_dir(tmp_path)
     fixture = _write_fixture(tmp_path, case, "".join(f"{line}\n" for line in lines))
     item, target = _guarded_temp_item(tmp_path, case, precondition)
-    result, records = _run_bash([item], tmp_path, bin_dir, case, fixture)
+    result, records = _run_python([item], tmp_path, bin_dir, case, fixture)
     assert records[0]["outcome"] == "executed", (records, result.stderr)
     assert result.returncode == 0, result.stderr
     assert not target.exists()
@@ -412,7 +416,7 @@ def test_unix_pgrep_error_exit_refuses_item(tmp_path: Path, exit_code: int) -> N
     bin_dir = _prepare_bin_dir(tmp_path)
     fixture = _write_fixture(tmp_path, f"error-{exit_code}", "")
     item, target = _guarded_temp_item(tmp_path, "error", "process_stopped:pip")
-    result, records = _run_bash(
+    result, records = _run_python(
         [item],
         tmp_path,
         bin_dir,
@@ -431,11 +435,8 @@ def test_unix_pgrep_error_exit_refuses_item(tmp_path: Path, exit_code: int) -> N
 def test_unix_missing_pgrep_refuses_item(tmp_path: Path) -> None:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    # A PATH without pgrep anywhere: only what cleanup.sh itself needs.
-    for needed in ("python3", "dirname", "mkdir"):
-        source = shutil.which(needed)
-        assert source is not None, f"{needed} not found to build the restricted PATH"
-        os.symlink(source, bin_dir / needed)
+    # A PATH without pgrep anywhere. mm.py needs nothing else on it: the
+    # interpreter is invoked by absolute path and the runner spawns no shell.
     fixture = _write_fixture(tmp_path, "missing-pgrep", "")
     item, target = _guarded_temp_item(tmp_path, "missing", "process_stopped:pip")
     manifest = tmp_path / "manifest-missing-pgrep.json"
@@ -449,8 +450,9 @@ def test_unix_missing_pgrep_refuses_item(tmp_path: Path) -> None:
     }
     result = subprocess.run(
         [
-            _tool("bash"),
-            str(SCRIPTS_DIR / "cleanup.sh"),
+            sys.executable,
+            str(MM_PY),
+            "cleanup",
             "--manifest",
             str(manifest),
             "--output-dir",
@@ -523,7 +525,7 @@ def test_empty_process_guard_refuses(tmp_path: Path, runner: str) -> None:
     bin_dir = _prepare_bin_dir(tmp_path)
     fixture = _write_fixture(tmp_path, f"empty-{runner}", "")
     item, target = _guarded_temp_item(tmp_path, "empty", "process_stopped:")
-    run = _run_bash if runner == "bash" else _run_pwsh
+    run = _run_python if runner == "python" else _run_pwsh
     result, records = run([item], tmp_path, bin_dir, f"empty-{runner}", fixture)
     assert records[0]["outcome"] == "skipped_precondition", (records, result.stderr)
     assert "Empty process guard" in records[0]["stderr"], records[0]
@@ -535,7 +537,7 @@ def test_blocked_item_does_not_stop_the_rest_of_the_manifest(
     tmp_path: Path, runner: str
 ) -> None:
     bin_dir = _prepare_bin_dir(tmp_path)
-    if runner == "bash":
+    if runner == "python":
         content = "python3 -m pip install requests\n"
         reason = "Protected operation 'pip' is running"
     else:
@@ -554,7 +556,7 @@ def test_blocked_item_does_not_stop_the_rest_of_the_manifest(
         tmp_path, "blocked", "process_stopped:pip"
     )
     unguarded, unguarded_target = _guarded_temp_item(tmp_path, "unguarded", "none")
-    run = _run_bash if runner == "bash" else _run_pwsh
+    run = _run_python if runner == "python" else _run_pwsh
     result, records = run(
         [blocked, unguarded], tmp_path, bin_dir, f"continues-{runner}", fixture
     )

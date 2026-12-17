@@ -111,14 +111,16 @@ jobs:
     # pytest is pinned below 9 because pytest 9 dropped Python 3.9.
     #
     # It covers tests/test_mm_*.py rather than the whole machine-maintenance
-    # suite, which cannot run under 3.9 today for two measured reasons: three
-    # existing test modules annotate signatures with PEP 604 unions, so they
-    # fail to import (they gain `from __future__ import annotations` as slices 2
-    # to 5 switch them over), and scripts/cleanup.sh embeds a Python script
-    # annotated `-> tuple[list[str] | None, str]`, which raises TypeError at def
-    # time on 3.9 and fails two test_audit_failures.py cases. Migration slice 3
-    # replaces that embedded script; this leg widens to `pytest tests` once both
-    # blockers are gone.
+    # suite, which cannot run under 3.9 today for one measured reason: the
+    # four Windows-scoped test modules (test_windows_audit_failures,
+    # test_windows_cleanup_lock, test_windows_plugin_registry and
+    # test_windows_squash_merge) annotate signatures with PEP 604 unions, so
+    # they fail to import (they gain `from __future__ import annotations` as
+    # slices 4 and 5 switch them over). Slice 3 switched every Unix cleanup
+    # test to mm.py, so nothing runs the cleanup.sh embedded script anymore,
+    # whose `-> tuple[list[str] | None, str]` annotation raises TypeError at
+    # def time on 3.9; cleanup.sh itself stays until slice 6 deletes it. This
+    # leg widens to `pytest tests` once the four modules are switched.
     if: github.server_url != 'https://github.com'
     runs-on: ubuntu-latest
     timeout-minutes: 10
