@@ -35,7 +35,7 @@ PROCESS_TIMEOUT = int(os.environ.get("MACHINE_MAINTENANCE_TEST_TIMEOUT", "120"))
 
 pytestmark = pytest.mark.skipif(
     sys.platform == "win32",
-    reason="Unix cleanup runs on Linux/macOS; the Windows kinds arrive in slice 5",
+    reason="Unix cleanup behavior tests use POSIX paths and tools",
 )
 
 

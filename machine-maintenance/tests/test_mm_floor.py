@@ -234,17 +234,25 @@ def test_audit_requires_an_output_directory(tmp_path: Path) -> None:
     assert "output-dir" in (result.stderr + result.stdout)
 
 
-def test_cleanup_refuses_on_windows_until_slice_5(
+def test_cleanup_supports_windows_dry_run(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """The Windows refusal must name the script and write no log records."""
+    """Windows cleanup reaches the shared manifest loop and writes its summary."""
     from mm import cli
 
     manifest = tmp_path / "manifest.json"
     manifest.write_text(
-        json.dumps([{"kind": "cache_pip", "classification": "safe-mechanical"}]),
+        json.dumps(
+            [
+                {
+                    "kind": "cache_pip",
+                    "classification": "safe-mechanical",
+                    "path": str(tmp_path / "pip-cache"),
+                }
+            ]
+        ),
         encoding="utf-8",
     )
     monkeypatch.setattr(sys, "platform", "win32")
@@ -253,10 +261,16 @@ def test_cleanup_refuses_on_windows_until_slice_5(
         ["cleanup", "--manifest", str(manifest), "--output-dir", str(tmp_path)]
     )
     captured = capsys.readouterr()
-    assert status == 1
-    assert "cleanup.ps1" in captured.err
-    assert "145" in captured.err
-    assert not (tmp_path / "cleanup-log.jsonl").exists()
+    assert status == 0
+    assert "Warning: volume free-space probe failed:" in captured.err
+    records = [
+        json.loads(line)
+        for line in (tmp_path / "cleanup-log.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert records[0]["outcome"] == "dry_run"
+    assert records[-1]["kind"] == "volume_free_space"
 
 
 def test_cleanup_requires_a_manifest(tmp_path: Path) -> None:

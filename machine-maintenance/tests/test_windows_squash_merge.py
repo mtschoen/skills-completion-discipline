@@ -1,21 +1,17 @@
+import io
 import json
-import subprocess
-import sys
+import urllib.parse
 from pathlib import Path
 
 import pytest
+from mm import findings as findings_writer
+from mm import locations
+from mm.proc import run_bounded
+from mm.sections import forge, windows_repos
 from test_windows_audit_failures import (
-    AUDIT_PS1,
-    PROCESS_TIMEOUT,
-    SCRIPTS_DIR,
     _create_merged_worktree,
     _git_environment,
-    _pwsh,
     _run_git,
-)
-
-pytestmark = pytest.mark.skipif(
-    sys.platform != "win32", reason="Windows audit execution requires Windows"
 )
 
 PROBE = r"""
@@ -142,6 +138,74 @@ def divergent_worktree(tmp_path: Path) -> tuple[Path, Path, str]:
     return home, repository, tip
 
 
+class _Response(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        self.close()
+
+
+class _ForgeOpener:
+    def __init__(self, mode: str, tip: str, merge: str, unfetched: str):
+        self.mode, self.tip, self.merge, self.unfetched = mode, tip, merge, unfetched
+
+    def _page(self, page: int) -> list[dict]:
+        merged = {
+            "merged": True,
+            "head": {"sha": self.tip},
+            "merge_commit_sha": self.merge,
+        }
+        unfetched = {
+            "merged": True,
+            "head": {"sha": self.tip},
+            "merge_commit_sha": self.unfetched,
+        }
+        missing = {
+            "merged": True,
+            "head": {"sha": "1" * 40},
+            "merge_commit_sha": self.merge,
+        }
+        unrelated = {
+            "merged": True,
+            "head": {"sha": self.merge},
+            "merge_commit_sha": self.merge,
+        }
+        filler = [{"merged": False, "head": {"sha": self.tip}} for _ in range(50)]
+        if self.mode == "failure" or (
+            self.mode == "proven-before-outage" and page == 2
+        ):
+            raise OSError("Synthetic forge outage")
+        if self.mode == "empty":
+            return []
+        if self.mode == "missing-head":
+            return [] if page == 2 else [missing]
+        if self.mode == "unfetched-merge":
+            return [] if page == 2 else [unfetched]
+        if self.mode == "merged":
+            return [] if page == 2 else [merged]
+        if self.mode == "older":
+            return [] if page == 3 else ([merged] if page == 2 else filler)
+        if self.mode == "unrelated-merge":
+            return [] if page == 2 else [unrelated]
+        if self.mode == "other-branch":
+            return [] if page == 2 else [*filler[:49], merged]
+        if self.mode == "proven-before-outage":
+            return [unfetched, *filler[:48], merged]
+        raise AssertionError(self.mode)
+
+    def open(self, request, timeout: int) -> _Response:
+        assert timeout == 10
+        parsed = urllib.parse.urlsplit(request.full_url)
+        assert parsed.path == "/api/v1/repos/team/project/pulls"
+        assert request.get_header("Authorization") == "token synthetic-token"
+        assert request.get_method() == "GET"
+        query = urllib.parse.parse_qs(parsed.query)
+        assert query["state"] == ["closed"]
+        page = int(query.get("page", ["1"])[0])
+        return _Response(json.dumps(self._page(page)).encode("utf-8"))
+
+
 def _run_probe(
     tmp_path: Path,
     worktree: tuple[Path, Path, str],
@@ -154,33 +218,55 @@ def _run_probe(
 ) -> str:
     home, repository, tip = worktree
     _run_git(home, "-C", str(repository), "remote", "add", "origin", origin)
-    probe = tmp_path / "forge-probe.ps1"
-    probe.write_text(PROBE, encoding="utf-8")
-    result = subprocess.run(
-        [_pwsh(), "-NoProfile", "-File", str(probe)],
-        capture_output=True,
-        encoding="utf-8",
-        timeout=PROCESS_TIMEOUT,
-        env={
-            **_git_environment(home),
-            "LOCALAPPDATA": str(tmp_path / "local"),
-            "MM_REPOS_PS1": str(SCRIPTS_DIR / "common" / "windows-repos.ps1"),
-            "MM_AUDIT_PS1": str(AUDIT_PS1),
-            "MM_REPOSITORY": str(repository),
-            "MM_TIP": tip,
-            "MM_UNFETCHED_MERGE": unfetched_merge,
-            "MM_MERGE_RESULT": _run_git(
-                home, "-C", str(repository), "rev-parse", "HEAD"
-            ).stdout.strip(),
-            "MM_OUTPUT": str(tmp_path / "out"),
-            "MM_FORGE_RESPONSE": forge_response,
-            "MM_LEGACY_GIT": "1" if legacy_git else "0",
-            "MM_PROOF_COUNT_FAULT": proof_count_fault,
-        },
-        check=False,
+    merge = _run_git(home, "-C", str(repository), "rev-parse", "HEAD").stdout.strip()
+    environment = _git_environment(home)
+
+    def runner(argv, **kwargs):
+        argv = tuple(argv)
+        if legacy_git and "--no-lazy-fetch" in argv:
+            from mm.proc import ProcResult
+
+            return ProcResult(argv, 129, stderr="unknown option: --no-lazy-fetch")
+        kwargs.pop("env", None)
+        result = run_bounded(argv, env=environment, **kwargs)
+        if proof_count_fault and "--stdin" in argv:
+            from mm.proc import ProcResult
+
+            output = "" if proof_count_fault == "absent" else result.stdout + "0\n"
+            return ProcResult(argv, result.exit_code, output, result.stderr)
+        return result
+
+    opener = _ForgeOpener(forge_response, tip, merge, unfetched_merge)
+    if forge_response in {"merged", "older", "other-branch"}:
+        return json.dumps(
+            forge.squash_merged_tip(
+                str(repository),
+                tip,
+                "synthetic-token",
+                "https://trusted.example",
+                runner=runner,
+                opener=opener,
+                environment=environment,
+            )
+        )
+    result = windows_repos.run(
+        locations.Environment("windows", str(home), environment),
+        repo_roots=str(home),
+        runner=runner,
+        forge_token="synthetic-token",
+        trusted_forge_base_url="https://trusted.example",
+        forge_opener=opener,
     )
-    assert result.returncode == 0, result.stderr
-    return result.stdout
+    output = tmp_path / "out"
+    findings_writer.publish(
+        output,
+        os_name="windows",
+        findings=result.findings,
+        clean=[f"[repos] {line}" for line in result.clean],
+        blocked=[f"[repos] {line}" for line in result.blocked],
+        raw={"repos": result.raw},
+    )
+    return ""
 
 
 @pytest.mark.parametrize(

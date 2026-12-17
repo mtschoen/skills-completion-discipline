@@ -1,27 +1,23 @@
-"""Per-kind cleanup execution for the Unix kinds.
+"""Per-kind cleanup execution shared by Unix and Windows.
 
 A handler performs the one approved action for its kind and reports an
 outcome and a reason; it never picks targets of its own and never re-derives
 findings (design spec section 2). Outcomes keep the values the log contract
 pins: ``executed``, ``removed``, ``dry_run``, ``skipped_precondition``,
-``skipped_missing``, ``refused`` and ``failed``.
-
-Slice 3 covers the Unix kinds cleanup.sh handles. The Windows-only kinds, the
-browser-cache leaf allowlist, the ruling-2 exact-delete kinds and the
-reparse-ancestor binding arrive in slice 5; until then an item of a kind this
-module does not handle is refused with its path left untouched.
+``skipped_missing``, ``refused`` and ``failed``. Cache and recursive-delete
+handlers validate their approved targets in ``guards`` and ``deletion``.
 """
 
 from __future__ import annotations
 
 import os
-import shutil
+import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from .. import locations
 from ..proc import ProcResult, run_bounded
-from . import guards
+from . import deletion, guards
 
 Runner = Callable[..., ProcResult]
 
@@ -43,7 +39,9 @@ EXACT_DELETE_DIR_KINDS = frozenset({"cache_xcode_deriveddata"})
 HANDLED_KINDS = (
     frozenset(CACHE_CLEAN_COMMANDS)
     | EXACT_DELETE_DIR_KINDS
+    | deletion.EXACT_DELETE_KINDS
     | {
+        "browser_cache_subdir",
         "macos_brew_cleanup",
         "worktree_prunable",
         "worktree_merged_clean",
@@ -51,8 +49,11 @@ HANDLED_KINDS = (
     }
 )
 
-# Git's own refusal when a lock was taken after the removal precheck (PR 126).
-LOCKED_TREE_FATAL = "fatal: cannot remove a locked working tree"
+# Git's own refusal when a lock was taken after the removal precheck (PR 126),
+# in both spellings Git versions use, as cleanup.ps1 matches them.
+LOCKED_TREE_FATAL = re.compile(
+    r"^fatal: (?:cannot remove a locked working tree|.+ is a locked working tree)"
+)
 
 
 def _tool_outcome(result: ProcResult) -> tuple[str, str]:
@@ -93,6 +94,23 @@ def _remove_merged_worktree(
         )
     if guards.worktree_locked(target_path, environment, runner):
         return "refused", "Worktree is locked; refusing removal"
+    paths = runner(
+        (
+            "git",
+            "-C",
+            target_path,
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+            "--show-toplevel",
+        ),
+        timeout=15,
+        env=dict(environment.variables),
+    )
+    path_lines = paths.stdout.splitlines()
+    common_directory, listed_root = (
+        path_lines if paths.ok and len(path_lines) == 2 else ("", "")
+    )
     removal_env = {**environment.variables, "LC_ALL": "C", "LANG": "C"}
     result = runner(
         ("git", "-C", target_path, "worktree", "remove", "--force", target_path),
@@ -103,12 +121,107 @@ def _remove_merged_worktree(
         return "failed", result.error
     if result.exit_code != 0:
         stderr_text = result.stderr.strip()
-        if any(
-            line.startswith(LOCKED_TREE_FATAL) for line in result.stderr.splitlines()
-        ):
+        if any(LOCKED_TREE_FATAL.match(line) for line in result.stderr.splitlines()):
             return "refused", stderr_text
-        return "failed", stderr_text
+        return registration_recheck_after_failure(
+            target_path,
+            common_directory,
+            listed_root,
+            stderr_text or result.error,
+            environment,
+            runner,
+        )
     return "executed", ""
+
+
+def _normalized(path: str) -> str | None:
+    if not path:
+        return None
+    candidate = path
+    if candidate.lower().startswith("\\\\?\\unc\\"):
+        candidate = "\\\\" + candidate[8:]
+    elif candidate.startswith("\\\\?\\"):
+        candidate = candidate[4:]
+    try:
+        if not os.path.isabs(candidate):
+            return None
+        return os.path.normcase(os.path.abspath(candidate)).rstrip("\\/")
+    except (OSError, ValueError):
+        return None
+
+
+def _registered_target(porcelain: str, target_path: str, worktree_root: str) -> str:
+    """empty, present or uninterpretable for a porcelain -z worktree list."""
+    if not porcelain or not porcelain.endswith("\0\0"):
+        return "uninterpretable"
+    target = _normalized(target_path)
+    root = _normalized(worktree_root)
+    if target is None or root is None:
+        return "uninterpretable"
+    records = porcelain.split("\0\0")[:-1]
+    if not records:
+        return "uninterpretable"
+    for record in records:
+        tokens = record.split("\0")
+        if not tokens[0].startswith("worktree "):
+            return "uninterpretable"
+        registered = _normalized(tokens[0][9:])
+        if registered is None:
+            return "uninterpretable"
+        if registered in {target, root}:
+            return "present"
+    return ""
+
+
+def registration_recheck_after_failure(
+    target_path: str,
+    common_directory: str,
+    worktree_root: str,
+    removal_diagnostic: str,
+    environment: locations.Environment,
+    runner: Runner,
+) -> tuple[str, str]:
+    """Recheck registration using Git paths captured before removal."""
+    if not common_directory or not worktree_root:
+        return (
+            "failed",
+            f"{removal_diagnostic}; worktree registration check unavailable",
+        )
+    listing = runner(
+        (
+            "git",
+            f"--git-dir={common_directory}",
+            "worktree",
+            "list",
+            "--porcelain",
+            "-z",
+        ),
+        timeout=15,
+        env=dict(environment.variables),
+    )
+    if not listing.ok:
+        detail = listing.error or listing.stderr.strip() or f"exit {listing.exit_code}"
+        return (
+            "failed",
+            f"{removal_diagnostic}; worktree registration check failed: {detail}",
+        )
+    state = _registered_target(listing.stdout, target_path, worktree_root)
+    if state == "uninterpretable":
+        return (
+            "failed",
+            f"{removal_diagnostic}; worktree registration check returned uninterpretable porcelain output",
+        )
+    if state == "present":
+        return (
+            "failed",
+            f"{removal_diagnostic}; worktree remains registered at {target_path}",
+        )
+    if os.path.exists(target_path):
+        return (
+            "removed",
+            f"{removal_diagnostic}; worktree deregistered, leftover folder remains at {target_path}",
+        )
+    return "removed", f"{removal_diagnostic}; worktree deregistered"
 
 
 def _remove_temp_file(target_path: str) -> tuple[str, str]:
@@ -127,7 +240,7 @@ def _remove_exact_delete_dir(target_path: str) -> tuple[str, str]:
     if target_path and os.path.exists(target_path):
         path = Path(target_path)
         if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path)
+            deletion.rmtree(path)
         else:
             path.unlink()
         return "executed", ""
@@ -181,6 +294,12 @@ def handle_item(
         return _remove_temp_file(target_path)
     if kind in EXACT_DELETE_DIR_KINDS:
         return _remove_exact_delete_dir(target_path)
+    if kind == "worktree_empty_parent":
+        return deletion.remove_empty_worktree_parent(target_path, environment)
+    if kind in deletion.EXACT_DELETE_KINDS:
+        return deletion.remove_exact(kind, target_path, environment, runner)
+    if kind == "browser_cache_subdir":
+        return deletion.remove_browser_cache(target_path, environment)
     if kind in CACHE_CLEAN_COMMANDS:
         return _purge_bound_cache(kind, target_path, environment, runner)
     return (

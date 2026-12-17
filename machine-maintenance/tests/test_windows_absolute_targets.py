@@ -1,13 +1,15 @@
-"""Windows cleanup must refuse a manifest target it cannot resolve absolutely.
+"""Cleanup must refuse a manifest target it cannot resolve absolutely.
 
 A relative ``path`` resolves against the runner's working directory, so the
-directory cleanup acts on is not the one the owner approved. These cases run
-``cleanup.ps1`` under pwsh on any host: stub tools sit first on a temporary
-PATH and every target lives inside the pytest temporary directory.
+directory cleanup acts on is not the one the owner approved. Every case runs
+twice: ``cleanup.ps1`` under pwsh and ``mm.py cleanup``, on any host. Stub
+tools sit first on a temporary PATH and every target lives inside the pytest
+temporary directory.
 """
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -21,6 +23,8 @@ from test_cache_target_binding import (
 
 TOOLS = ("pip", "npm", "uv", "pnpm")
 
+RUNNERS = ["powershell", "python"]
+
 # id: (kind, manifest path, target relative to the runner's working directory)
 AMBIGUOUS_TARGETS = {
     "relative-parent": ("temp_file", "../outside/target.tmp", "../outside/target.tmp"),
@@ -32,6 +36,36 @@ AMBIGUOUS_TARGETS = {
         "../outside/cache-dir",
     ),
 }
+
+
+@pytest.fixture(params=RUNNERS)
+def runner(request: pytest.FixtureRequest) -> str:
+    return request.param
+
+
+def _command(runner: str, manifest: Path, output: Path, execute: bool) -> list[str]:
+    if runner == "python":
+        return [
+            sys.executable,
+            str(SCRIPTS_DIR / "mm.py"),
+            "cleanup",
+            "--manifest",
+            str(manifest),
+            "--output-dir",
+            str(output),
+            "--execute" if execute else "--dry-run",
+        ]
+    return [
+        _tool("pwsh"),
+        "-NoProfile",
+        "-File",
+        str(SCRIPTS_DIR / "cleanup.ps1"),
+        "-Manifest",
+        str(manifest),
+        "-OutputDir",
+        str(output),
+        "-Execute" if execute else "-DryRun",
+    ]
 
 
 def _bin_dir(tmp_path: Path) -> Path:
@@ -59,6 +93,7 @@ def _run_cleanup(
     tmp_path: Path,
     bin_dir: Path,
     name: str,
+    runner: str,
     *,
     work_dir: Path,
     execute: bool = True,
@@ -66,17 +101,7 @@ def _run_cleanup(
     manifest = tmp_path / f"manifest-{name}.json"
     output = tmp_path / f"output-{name}"
     manifest.write_text(json.dumps(items), encoding="utf-8")
-    command = [
-        _tool("pwsh"),
-        "-NoProfile",
-        "-File",
-        str(SCRIPTS_DIR / "cleanup.ps1"),
-        "-Manifest",
-        str(manifest),
-        "-OutputDir",
-        str(output),
-    ]
-    command.append("-Execute" if execute else "-DryRun")
+    command = _command(runner, manifest, output, execute)
     result = subprocess.run(
         command,
         capture_output=True,
@@ -119,12 +144,14 @@ def _prepare(tmp_path: Path, case: str) -> tuple[dict, Path, Path]:
     "case", sorted(AMBIGUOUS_TARGETS), ids=sorted(AMBIGUOUS_TARGETS)
 )
 def test_windows_cleanup_refuses_a_target_that_is_not_absolute(
-    tmp_path: Path, case: str
+    tmp_path: Path, case: str, runner: str
 ) -> None:
     bin_dir = _bin_dir(tmp_path)
     item, target, work_dir = _prepare(tmp_path, case)
 
-    result, records = _run_cleanup([item], tmp_path, bin_dir, case, work_dir=work_dir)
+    result, records = _run_cleanup(
+        [item], tmp_path, bin_dir, case, runner, work_dir=work_dir
+    )
 
     record = records[0]
     assert record["kind"] == item["kind"]
@@ -135,13 +162,19 @@ def test_windows_cleanup_refuses_a_target_that_is_not_absolute(
 
 
 def test_windows_cleanup_refuses_an_ambiguous_target_in_a_dry_run(
-    tmp_path: Path,
+    tmp_path: Path, runner: str
 ) -> None:
     bin_dir = _bin_dir(tmp_path)
     item, target, work_dir = _prepare(tmp_path, "relative-parent")
 
     result, records = _run_cleanup(
-        [item], tmp_path, bin_dir, "dry-run", work_dir=work_dir, execute=False
+        [item],
+        tmp_path,
+        bin_dir,
+        "dry-run",
+        runner,
+        work_dir=work_dir,
+        execute=False,
     )
 
     assert records[0]["outcome"] == "refused", (records, result.stderr)
@@ -150,7 +183,9 @@ def test_windows_cleanup_refuses_an_ambiguous_target_in_a_dry_run(
     assert target.exists()
 
 
-def test_windows_cleanup_still_executes_an_absolute_target(tmp_path: Path) -> None:
+def test_windows_cleanup_still_executes_an_absolute_target(
+    tmp_path: Path, runner: str
+) -> None:
     bin_dir = _bin_dir(tmp_path)
     work_dir = tmp_path / "work"
     work_dir.mkdir()
@@ -163,6 +198,7 @@ def test_windows_cleanup_still_executes_an_absolute_target(tmp_path: Path) -> No
         tmp_path,
         bin_dir,
         "absolute",
+        runner,
         work_dir=work_dir,
     )
 
@@ -172,7 +208,7 @@ def test_windows_cleanup_still_executes_an_absolute_target(tmp_path: Path) -> No
 
 
 def test_windows_refused_target_does_not_stop_the_rest_of_the_manifest(
-    tmp_path: Path,
+    tmp_path: Path, runner: str
 ) -> None:
     bin_dir = _bin_dir(tmp_path)
     ambiguous, ambiguous_target, work_dir = _prepare(tmp_path, "relative-cwd")
@@ -185,6 +221,7 @@ def test_windows_refused_target_does_not_stop_the_rest_of_the_manifest(
         tmp_path,
         bin_dir,
         "continues",
+        runner,
         work_dir=work_dir,
     )
 

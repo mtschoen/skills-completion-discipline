@@ -2,9 +2,10 @@
 
 Per item the runner keeps cleanup.sh's gate order: the classification gate
 (only ``safe-mechanical`` executes), the ``uv cache clean`` trap, the
-precondition dispatch, and only under ``--execute`` the per-kind handler. A
-dry run is the default and still evaluates preconditions, exactly as
-cleanup.sh does, so a dry run reports the same skips a real run would hit.
+absolute-path gate (cleanup.ps1's, for every kind), the precondition
+dispatch, and only under ``--execute`` the per-kind handler. A dry run is the
+default and still evaluates preconditions, exactly as cleanup.sh does, so a
+dry run reports the same skips a real run would hit.
 A refused or blocked item never stops the rest of the manifest.
 
 ``cleanup-log.jsonl`` records keep the pinned keys (``timestamp``, ``item``,
@@ -34,6 +35,15 @@ EXIT_FAILED = 1
 EXIT_REFUSED = 2
 
 SAFE_MECHANICAL = "safe-mechanical"
+
+
+def _free_space(log_path: Path, environment: locations.Environment):
+    if environment.os_name == "windows":
+        from ..osprobes.win import WindowsProbes, fixed_volume_free_space
+
+        probes = WindowsProbes()
+        return fixed_volume_free_space(lambda: probes.query("volumes"))
+    return shutil.disk_usage(str(log_path.parent)).free
 
 
 def load_items(manifest_path: Path) -> list[Mapping[str, object]]:
@@ -96,6 +106,38 @@ def _refuse(
     _append(log_path, _record(now, what, kind, target_path, action, "refused", message))
 
 
+def _gate_refusal(
+    what: str,
+    kind: str,
+    classification: str,
+    target_path: str,
+    action: str,
+) -> str:
+    """The refusal message of the first failing item gate, or an empty string."""
+    if classification != SAFE_MECHANICAL:
+        return (
+            f"REFUSED: '{what}' ({kind}) has classification "
+            f"'{classification}'; only 'safe-mechanical' is allowed. "
+            f"Suggested command to run manually if approved: {action}"
+        )
+    if "uv cache clean" in action:
+        return (
+            f"REFUSED: '{what}' ({kind}) attempted 'uv cache clean'; "
+            "only 'uv cache prune' is permitted."
+        )
+    # A relative or empty path resolves against this process's working
+    # directory, so cleanup cannot prove it would touch the approved target.
+    # cleanup.ps1 refuses it for every kind, before any precondition. The test
+    # is the host's own path syntax, as every handler's, so a Windows host also
+    # refuses ``C:relative`` and ``\rooted``.
+    if not target_path.strip() or not Path(target_path).is_absolute():
+        return (
+            f"REFUSED: '{what}' ({kind}) approved target path is not "
+            f"absolute: '{target_path}'"
+        )
+    return ""
+
+
 def run(
     manifest_path: Path,
     log_path: Path,
@@ -110,7 +152,7 @@ def run(
         print(f"Error: manifest could not be read: {exc}", file=sys.stderr)
         return EXIT_FAILED
     try:
-        free_before = shutil.disk_usage(str(log_path.parent)).free
+        free_before = _free_space(log_path, environment)
     except OSError as exc:
         print(f"Error: volume free space is unreadable: {exc}", file=sys.stderr)
         return EXIT_FAILED
@@ -128,32 +170,9 @@ def run(
         precondition = str(item.get("precondition", "none"))
         now = datetime.now(timezone.utc).isoformat()
 
-        if classification != SAFE_MECHANICAL:
-            _refuse(
-                log_path,
-                now,
-                what,
-                kind,
-                target_path,
-                action,
-                f"REFUSED: '{what}' ({kind}) has classification "
-                f"'{classification}'; only 'safe-mechanical' is allowed. "
-                f"Suggested command to run manually if approved: {action}",
-            )
-            had_refusal = True
-            continue
-
-        if "uv cache clean" in action:
-            _refuse(
-                log_path,
-                now,
-                what,
-                kind,
-                target_path,
-                action,
-                f"REFUSED: '{what}' ({kind}) attempted 'uv cache clean'; "
-                "only 'uv cache prune' is permitted.",
-            )
+        refusal = _gate_refusal(what, kind, classification, target_path, action)
+        if refusal:
+            _refuse(log_path, now, what, kind, target_path, action, refusal)
             had_refusal = True
             continue
 
@@ -218,7 +237,7 @@ def run(
         )
 
     try:
-        free_after = shutil.disk_usage(str(log_path.parent)).free
+        free_after = _free_space(log_path, environment)
     except OSError:
         # An unreadable volume at the end is a failure, not a clean summary.
         free_after = free_before

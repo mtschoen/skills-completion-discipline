@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import inspect
 import itertools
 import os
@@ -10,6 +11,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from mm import measure, proc
@@ -200,6 +202,40 @@ def test_measure_tree_does_not_follow_symlinks(tmp_path: Path) -> None:
     assert result.size_bytes == 10
     assert result.file_count == 1
     assert result.error == ""
+
+
+def test_measure_tree_does_not_follow_windows_junctions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "junction").mkdir()
+    (tmp_path / "junction" / "outside.bin").write_bytes(b"outside")
+    (tmp_path / "inside.bin").write_bytes(b"in")
+    real_scandir = os.scandir
+
+    class WindowsEntry:
+        """A junction is a directory, not a symlink, and carries its own tag."""
+
+        def __init__(self, entry) -> None:
+            self._entry = entry
+
+        def __getattr__(self, name):
+            return getattr(self._entry, name)
+
+        def stat(self, *, follow_symlinks=True):
+            info = self._entry.stat(follow_symlinks=follow_symlinks)
+            tag = 0xA0000003 if self._entry.name == "junction" else 0
+            return SimpleNamespace(
+                st_size=info.st_size, st_mtime=info.st_mtime, st_reparse_tag=tag
+            )
+
+    @contextlib.contextmanager
+    def windows_scandir(path):
+        with real_scandir(path) as iterator:
+            yield [WindowsEntry(entry) for entry in iterator]
+
+    monkeypatch.setattr(measure.os, "scandir", windows_scandir)
+    measured = measure.measure_tree(tmp_path)
+    assert (measured.size_bytes, measured.file_count) == (2, 1)
 
 
 def test_measure_tree_closes_the_directory_iterator(

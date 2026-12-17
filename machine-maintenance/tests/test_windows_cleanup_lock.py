@@ -1,3 +1,7 @@
+"""Late worktree locks through the shared Python cleanup implementation."""
+
+from __future__ import annotations
+
 import json
 import os
 import shutil
@@ -6,270 +10,217 @@ import sys
 from pathlib import Path
 
 import pytest
-from test_windows_audit_failures import (
-    AUDIT_PS1,
-    _create_merged_worktree,
-    _merged_worktree_findings,
-    _pwsh,
-)
+import test_worktree_recheck as worktree_tests
+from test_audit_scripts import _find_pwsh
+from test_worktree_recheck import PROCESS_TIMEOUT, _git
+
+audited_worktree_fixture = pytest.fixture(worktree_tests.audited_worktree.__wrapped__)
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
-PROCESS_TIMEOUT = 180
+MM_PY = SCRIPTS_DIR / "mm.py"
 
-pytestmark = pytest.mark.skipif(
-    sys.platform != "win32", reason="Windows cleanup execution requires Windows"
+
+def _write_git_shim(directory: Path, posix_script: str, windows_script: str) -> Path:
+    """A ``git`` that cleanup finds first on PATH.
+
+    cleanup resolves ``git`` through ``shutil.which``, which honours PATHEXT on
+    Windows: an extensionless ``#!/bin/sh`` file is never run there, a ``.cmd``
+    file is.
+    """
+    if sys.platform == "win32":
+        shim = directory / "git.cmd"
+        shim.write_text(windows_script, encoding="utf-8")
+        return shim
+    shim = directory / "git"
+    shim.write_text(posix_script, encoding="utf-8")
+    shim.chmod(0o755)
+    return shim
+
+
+# Each shim has a POSIX and a Windows (.cmd) form that do the same thing.
+# ``$3``/``$4`` and ``%3``/``%4`` are the subcommand words after ``git -C
+# <path>``; every call that is not a worktree removal goes straight to the real
+# git. The cmd form is written to match cleanup's cmd-shim argument rules
+# (``proc.cmd_shim_violation``): no argument cleanup passes has a metacharacter.
+LOCK_ON_REMOVE_POSIX = (
+    "#!/bin/sh\n"
+    'if [ "$3" = worktree ] && [ "$4" = remove ]; then\n'
+    '  "$MM_REAL_GIT" -C "$MM_LOCK_ON_REMOVE" worktree lock "$MM_LOCK_ON_REMOVE" || exit 99\n'
+    '  touch "$MM_LOCK_RECEIPT"\n'
+    "fi\n"
+    'exec "$MM_REAL_GIT" "$@"\n'
+)
+LOCK_ON_REMOVE_WINDOWS = (
+    "@echo off\r\n"
+    'if "%3"=="worktree" if "%4"=="remove" (\r\n'
+    '  "%MM_REAL_GIT%" -C "%MM_LOCK_ON_REMOVE%" worktree lock "%MM_LOCK_ON_REMOVE%"'
+    " || exit /b 99\r\n"
+    '  type nul > "%MM_LOCK_RECEIPT%"\r\n'
+    ")\r\n"
+    '"%MM_REAL_GIT%" %*\r\n'
+    "exit /b %ERRORLEVEL%\r\n"
+)
+LEFTOVER_POSIX = (
+    "#!/bin/sh\n"
+    'if [ "$3" = worktree ] && [ "$4" = remove ]; then\n'
+    '  "$MM_REAL_GIT" "$@" || exit 98\n'
+    '  mkdir -p "$MM_LOCK_ON_REMOVE"\n'
+    '  printf leftover > "$MM_LOCK_ON_REMOVE/leftover.txt"\n'
+    '  printf "simulated leftover removal failure\\n" >&2\n'
+    "  exit 1\n"
+    "fi\n"
+    'exec "$MM_REAL_GIT" "$@"\n'
+)
+# Git on Windows cannot delete the directory it runs in, and cleanup runs
+# ``git -C <worktree> worktree remove``. The real command deregisters the
+# worktree, empties the folder, prints "Permission denied" and exits 255,
+# which is already the failure this test models, so its status is not
+# checked. Do not fold the call into a parenthesised ``||`` block: cmd then
+# ends the script with exit code 0 and the later lines never run.
+LEFTOVER_WINDOWS = (
+    "@echo off\r\n"
+    'if not "%3"=="worktree" goto passthrough\r\n'
+    'if not "%4"=="remove" goto passthrough\r\n'
+    '"%MM_REAL_GIT%" %* 2>nul\r\n'
+    'mkdir "%MM_LOCK_ON_REMOVE%" 2>nul\r\n'
+    '<nul set /p "leftover_text=leftover" > "%MM_LOCK_ON_REMOVE%\\leftover.txt"\r\n'
+    "echo simulated leftover removal failure 1>&2\r\n"
+    "exit /b 1\r\n"
+    ":passthrough\r\n"
+    '"%MM_REAL_GIT%" %*\r\n'
+    "exit /b %ERRORLEVEL%\r\n"
 )
 
 
-def _git_environment(home: Path) -> dict[str, str]:
-    return {
-        **os.environ,
-        "HOME": str(home),
-        "USERPROFILE": str(home),
-        "GIT_CONFIG_NOSYSTEM": "1",
-    }
-
-
-def _run_git(home: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [shutil.which("git") or "git", *arguments],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=True,
-        timeout=PROCESS_TIMEOUT,
-        env=_git_environment(home),
-    )
-
-
-LOCK_AFTER_PRECHECK = r"""
-Copy-Item -Path Function:\Test-WorktreeLocked -Destination Function:\Test-RealWorktreeLocked
-function Test-WorktreeLocked {
-    param([Parameter(Mandatory)][string]$WorktreePath)
-    $normalizedPath = [System.IO.Path]::GetFullPath($WorktreePath).TrimEnd('\', '/')
-    $lockAfterPrecheck = [System.IO.Path]::GetFullPath($env:MM_LOCK_AFTER_PRECHECK).TrimEnd('\', '/')
-    if ($normalizedPath -eq $lockAfterPrecheck -and -not (Test-Path -LiteralPath $env:MM_PRECHECK_RECEIPT)) {
-        & git -C $WorktreePath worktree lock $WorktreePath
-        if ($LASTEXITCODE -ne 0) { throw 'Fixture could not lock worktree after precheck' }
-        [void](New-Item -ItemType File -Path $env:MM_PRECHECK_RECEIPT)
-        return $false
-    }
-    return Test-RealWorktreeLocked -WorktreePath $WorktreePath
-}
-Copy-Item -Path Function:\Invoke-CommandWithTimeout -Destination Function:\Invoke-RealCommandWithTimeout
-function Invoke-CommandWithTimeout {
-    param(
-        [Parameter(Mandatory)][string]$FilePath,
-        [string[]]$ArgumentList = @(),
-        [int]$TimeoutSeconds = 15,
-        [string]$WorkingDirectory = ''
-    )
-    $result = Invoke-RealCommandWithTimeout -FilePath $FilePath -ArgumentList $ArgumentList -TimeoutSeconds $TimeoutSeconds -WorkingDirectory $WorkingDirectory
-    $normalizedPath = [System.IO.Path]::GetFullPath($env:MM_LOCK_AFTER_PRECHECK).TrimEnd('\', '/')
-    $isRemoval = $FilePath -eq 'git' -and $ArgumentList.Count -eq 6 -and $ArgumentList[2] -eq 'worktree' -and $ArgumentList[3] -eq 'remove'
-    if ($isRemoval -and [System.IO.Path]::GetFullPath($ArgumentList[5]).TrimEnd('\', '/') -eq $normalizedPath) {
-        & git -C $env:MM_LOCK_AFTER_PRECHECK worktree unlock $env:MM_LOCK_AFTER_PRECHECK
-        if ($LASTEXITCODE -ne 0) { throw 'Fixture could not release lock before classification' }
-    }
-    return $result
-}
-"""
-
-
-def test_git_enforces_worktree_lock_taken_after_precheck(tmp_path: Path) -> None:
-    home = tmp_path / "home"
-    home.mkdir()
-    repository = tmp_path / "repository"
-    _run_git(home, "init", "-b", "main", str(repository))
-    _run_git(
-        home,
-        "-C",
-        str(repository),
-        "-c",
-        "user.name=test",
-        "-c",
-        "user.email=test@example.com",
-        "commit",
-        "--allow-empty",
-        "-m",
-        "initial",
-    )
-    locked_worktree = tmp_path / "locked-worktree"
-    unlocked_worktree = tmp_path / "unlocked-worktree"
-    _run_git(
-        home, "-C", str(repository), "worktree", "add", "--detach", str(locked_worktree)
-    )
-    _run_git(
-        home,
-        "-C",
-        str(repository),
-        "worktree",
-        "add",
-        "--detach",
-        str(unlocked_worktree),
-    )
-    tip_sha = _run_git(home, "-C", str(repository), "rev-parse", "HEAD").stdout.strip()
-    _run_git(
-        home,
-        "-C",
-        str(repository),
-        "update-ref",
-        "refs/remotes/origin/main",
-        tip_sha,
-    )
-
-    copied_scripts = tmp_path / "scripts"
-    shutil.copytree(SCRIPTS_DIR, copied_scripts)
-    helper_path = copied_scripts / "common" / "windows-helpers.ps1"
-    with helper_path.open("a", encoding="utf-8") as helper:
-        helper.write("\n" + LOCK_AFTER_PRECHECK)
-
-    output_dir = tmp_path / "output"
-    output_dir.mkdir()
-    manifest = output_dir / "manifest.json"
-    manifest.write_text(
-        json.dumps(
-            [
-                {
-                    "kind": "worktree_merged_clean",
-                    "what": f"Merged clean worktree {worktree.name}",
-                    "path": str(worktree),
-                    "action": f"git -C '{repository}' worktree remove '{worktree}'",
-                    "classification": "safe-mechanical",
-                    "precondition": "worktree_clean",
-                    "tip_sha": tip_sha,
-                    "audited_head": tip_sha,
-                    "audited_branch": "",
-                    "merge_ref": "refs/remotes/origin/main",
-                    "merge_head": tip_sha,
-                }
-                for worktree in (locked_worktree, unlocked_worktree)
-            ]
-        ),
-        encoding="utf-8",
-    )
-    receipt = tmp_path / "precheck-receipt"
-    completed = subprocess.run(
+def _cleanup(
+    item: dict, tmp_path: Path, shim: Path
+) -> tuple[subprocess.CompletedProcess, list[dict]]:
+    manifest = tmp_path / "manifest-lock.json"
+    output = tmp_path / "output-lock"
+    manifest.write_text(json.dumps([item]), encoding="utf-8")
+    result = subprocess.run(
         [
-            shutil.which("pwsh") or "pwsh",
-            "-NoProfile",
-            "-File",
-            str(copied_scripts / "cleanup.ps1"),
-            "-Manifest",
+            sys.executable,
+            str(MM_PY),
+            "cleanup",
+            "--manifest",
             str(manifest),
-            "-OutputDir",
-            str(output_dir),
-            "-Execute",
+            "--output-dir",
+            str(output),
+            "--execute",
         ],
         capture_output=True,
         text=True,
-        encoding="utf-8",
         check=False,
         timeout=PROCESS_TIMEOUT,
         env={
-            **_git_environment(home),
-            "MM_LOCK_AFTER_PRECHECK": str(locked_worktree),
-            "MM_PRECHECK_RECEIPT": str(receipt),
+            **os.environ,
+            "HOME": str(tmp_path),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "PATH": f"{shim.parent}{os.pathsep}{os.environ['PATH']}",
+            "MM_LOCK_ON_REMOVE": item["path"],
+            "MM_REAL_GIT": shutil.which("git") or "git",
+            "MM_LOCK_RECEIPT": str(tmp_path / "lock-receipt"),
         },
     )
     records = [
         json.loads(line)
-        for line in (output_dir / "cleanup-log.jsonl")
-        .read_text(encoding="utf-8-sig")
+        for line in (output / "cleanup-log.jsonl")
+        .read_text(encoding="utf-8")
         .splitlines()
         if line
     ]
-
-    try:
-        porcelain = _run_git(
-            home, "-C", str(repository), "worktree", "list", "--porcelain"
-        ).stdout.splitlines()
-        assert receipt.exists(), "The fixture did not lock after the precheck"
-        assert locked_worktree.is_dir()
-        assert f"worktree {locked_worktree.as_posix()}" in porcelain
-        assert completed.returncode == 2, completed.stderr
-        assert records[0]["outcome"] == "refused"
-        assert "locked" in str(records[0]["stderr"]).lower()
-        assert f"worktree {unlocked_worktree.as_posix()}" not in porcelain
-        assert records[1]["outcome"] in {"executed", "removed"}
-    finally:
-        if (
-            locked_worktree.exists()
-            and f"worktree {locked_worktree.as_posix()}" in porcelain
-            and "locked" in porcelain
-        ):
-            _run_git(
-                home, "-C", str(repository), "worktree", "unlock", str(locked_worktree)
-            )
+    return result, records
 
 
-WINDOWS_AUDIT_DRIVER = r"""
-Set-StrictMode -Version Latest
-$ErrorActionPreference = 'Stop'
-& $env:MM_AUDIT_PS1 -OutputDir $env:MM_OUTPUT_DIR -Sections repos -RepoRoots $env:MM_REPO_ROOT | Out-Null
-exit 0
-"""
+def test_git_enforces_worktree_lock_taken_after_precheck(
+    audited_worktree_fixture: tuple[Path, Path, dict[str, str]], tmp_path: Path
+) -> None:
+    repository, worktree, item = audited_worktree_fixture
+    shim_directory = tmp_path / "shim"
+    shim_directory.mkdir()
+    shim = _write_git_shim(shim_directory, LOCK_ON_REMOVE_POSIX, LOCK_ON_REMOVE_WINDOWS)
+    result, records = _cleanup(item, tmp_path, shim)
+    registered = _git(
+        tmp_path, "-C", str(repository), "worktree", "list", "--porcelain"
+    )
+    assert (tmp_path / "lock-receipt").exists()
+    assert result.returncode == 2, result.stderr
+    assert records[0]["outcome"] == "refused"
+    assert "locked working tree" in records[0]["stderr"]
+    assert worktree.is_dir()
+    assert f"worktree {worktree.as_posix()}" in registered.splitlines()
+    _git(tmp_path, "-C", str(repository), "worktree", "unlock", str(worktree))
 
 
-def test_audit_command_keeps_worktree_lock_taken_after_audit(tmp_path: Path) -> None:
-    home = tmp_path / "home"
-    home.mkdir()
-    root = tmp_path / "repos"
-    worktree, _ = _create_merged_worktree(home, root, "project")
-    repository = root / "project"
-    output_dir = tmp_path / "audit"
-    driver = tmp_path / "audit-driver.ps1"
-    driver.write_text(WINDOWS_AUDIT_DRIVER, encoding="utf-8")
+def test_deregistered_worktree_with_leftover_file_is_removed(
+    audited_worktree_fixture: tuple[Path, Path, dict[str, str]], tmp_path: Path
+) -> None:
+    repository, worktree, item = audited_worktree_fixture
+    shim_directory = tmp_path / "shim"
+    shim_directory.mkdir()
+    shim = _write_git_shim(shim_directory, LEFTOVER_POSIX, LEFTOVER_WINDOWS)
+    result, records = _cleanup(item, tmp_path, shim)
+    registered = _git(
+        tmp_path, "-C", str(repository), "worktree", "list", "--porcelain"
+    )
+    assert result.returncode == 0, result.stderr
+    assert records[0]["outcome"] == "removed", records[0]
+    assert "leftover folder remains" in records[0]["stderr"]
+    assert (worktree / "leftover.txt").read_text(encoding="utf-8") == "leftover"
+    assert not (worktree / ".git").exists()
+    assert f"worktree {worktree.as_posix()}" not in registered.splitlines()
+
+
+def test_audit_command_keeps_worktree_lock_taken_after_audit(
+    audited_worktree_fixture: tuple[Path, Path, dict[str, str]], tmp_path: Path
+) -> None:
+    repository, worktree, _ = audited_worktree_fixture
+    output = tmp_path / "audit"
     audit = subprocess.run(
-        [_pwsh(), "-NoProfile", "-File", str(driver)],
+        [
+            sys.executable,
+            str(MM_PY),
+            "audit",
+            "--output-dir",
+            str(output),
+            "--sections",
+            "repos",
+            "--repo-roots",
+            str(tmp_path),
+        ],
         capture_output=True,
         text=True,
-        encoding="utf-8",
         check=False,
         timeout=PROCESS_TIMEOUT,
-        env={
-            **_git_environment(home),
-            "LOCALAPPDATA": str(tmp_path / "local"),
-            "MM_AUDIT_PS1": str(AUDIT_PS1),
-            "MM_OUTPUT_DIR": str(output_dir),
-            "MM_REPO_ROOT": str(root),
-        },
+        env={**os.environ, "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1"},
     )
     assert audit.returncode == 0, audit.stderr
-    findings = _merged_worktree_findings(output_dir)
-    assert [item["path"] for item in findings] == [str(worktree)]
-    command = findings[0]["action"]
-
-    def follow_generated_command() -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [_pwsh(), "-NoProfile", "-Command", command],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            check=False,
-            timeout=PROCESS_TIMEOUT,
-            env={**_git_environment(home), "LC_ALL": "C", "LANG": "C"},
-        )
-
-    _run_git(home, "-C", str(repository), "worktree", "lock", str(worktree))
-    locked = follow_generated_command()
-    locked_porcelain = _run_git(
-        home, "-C", str(repository), "worktree", "list", "--porcelain"
-    ).stdout.splitlines()
-    kept_lock = worktree.is_dir() and f"worktree {worktree.as_posix()}" in (
-        locked_porcelain
+    finding = next(
+        item
+        for item in json.loads((output / "findings.json").read_text(encoding="utf-8"))
+        if item["kind"] == "worktree_merged_clean" and item["path"] == str(worktree)
     )
-    if kept_lock:
-        _run_git(home, "-C", str(repository), "worktree", "unlock", str(worktree))
-    unlocked = follow_generated_command()
-
-    outcomes = {
-        "locked_refused": "locked working tree" in locked.stderr,
-        "locked_kept": kept_lock,
-        "unlocked_removed": unlocked.returncode == 0 and not worktree.exists(),
-    }
-    assert [name for name, passed in outcomes.items() if not passed] == [], (
-        command,
-        locked.stderr,
-        unlocked.stderr,
+    command = finding["action"]
+    _git(tmp_path, "-C", str(repository), "worktree", "lock", str(worktree))
+    # The audit's suggested command is PowerShell-quoted; cmd.exe, which
+    # shell=True selects on Windows, would pass the single quotes to Git.
+    invocation = (
+        [_find_pwsh(), "-NoProfile", "-Command", command]
+        if sys.platform == "win32"
+        else command
     )
+    locked = subprocess.run(
+        invocation,
+        shell=sys.platform != "win32",
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=PROCESS_TIMEOUT,
+        env={**os.environ, "HOME": str(tmp_path), "LC_ALL": "C", "LANG": "C"},
+        cwd=repository,
+    )
+    assert locked.returncode != 0
+    assert "locked working tree" in locked.stderr
+    assert worktree.is_dir()
+    _git(tmp_path, "-C", str(repository), "worktree", "unlock", str(worktree))

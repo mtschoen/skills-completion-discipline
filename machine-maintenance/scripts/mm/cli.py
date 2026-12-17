@@ -3,12 +3,10 @@
 - ``audit`` publishes the documented artifacts and ``raw`` section payloads
   on Linux, macOS and Windows. Native Windows APIs stay behind lazy probes,
   and every failed probe reports blocked rather than a clean result.
-- ``cleanup`` (slice 3) validates its whole command line before it reads the
-  manifest, keeps cleanup.sh's pinned error strings and exit-1 contract for a
-  bad command line (issue 104 item 7), and runs the shared manifest loop in
-  ``cleanup/runner.py`` on Linux and macOS with a dry run as the default. On
-  Windows cleanup keeps refusing with a clear message until migration slice 5
-  lands the Windows kinds and the reparse-ancestor binding.
+- ``cleanup`` validates its whole command line before it reads the manifest,
+  keeps cleanup.sh's pinned error strings and exit-1 contract for a bad
+  command line (issue 104 item 7), and runs the shared manifest loop in
+  ``cleanup/runner.py`` on every supported OS with a dry run as the default.
 
 ``scripts/audit.sh``, ``audit.ps1``, ``cleanup.sh`` and ``cleanup.ps1`` stay
 the entry points SKILL.md documents until migration slice 6.
@@ -30,10 +28,6 @@ DEFAULT_SECTIONS = ("disk", "repos", "processes", "env", "harness", "os")
 EXIT_OK = 0
 EXIT_ERROR = 1
 
-WINDOWS_CLEANUP_UNIMPLEMENTED = (
-    "Error: the Python cleanup runner does not handle Windows yet (issue 145 "
-    "migration slice 5). Run scripts/cleanup.ps1 for this manifest."
-)
 PUBLISH_FAILED = "Audit failed due to output publication errors."
 
 CLEANUP_USAGE = """\
@@ -225,19 +219,13 @@ def _audit(namespace: argparse.Namespace) -> int:
 
 
 def _cleanup(namespace: argparse.Namespace) -> int:
-    """Validate the operands, then run the manifest loop on Unix.
+    """Validate the operands, then run the shared manifest loop.
 
     The command line is fully accepted before the manifest is read or the
     output directory is created, and every refusal names the operand that is
     wrong, keeping cleanup.sh's contract (issue 104 item 7).
     """
     environment = locations.host_environment()
-    if environment.os_name == "windows":
-        # Slice 5 ports the Windows kinds and the reparse-ancestor binding;
-        # until then cleanup refuses on Windows rather than running the Unix
-        # handlers against Windows paths.
-        print(WINDOWS_CLEANUP_UNIMPLEMENTED, file=sys.stderr)
-        return EXIT_ERROR
     if namespace.manifest is None:
         print("Error: --manifest / -Manifest is required.", file=sys.stderr)
         return EXIT_ERROR

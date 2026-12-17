@@ -2,39 +2,31 @@
 
 Unix fakes inspection with a stub ``pgrep`` first on a temporary PATH that
 matches its ``-f`` pattern against a fixture of process command lines. The
-PowerShell side fakes the CIM listing by appending an override of
-``Get-CleanupProcessSnapshot`` to a copied ``windows-helpers.ps1``, so the
-cases run under pwsh on any host and need no real long-lived processes.
+Windows cases inject the bounded CIM result at ``WindowsProbes.query`` and run
+the same Python manifest loop on every host.
 """
 
 from __future__ import annotations
 
 import json
-import shutil
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import pytest
+from mm import locations
+from mm.cleanup import runner as cleanup_runner
 from test_cache_target_binding import (
     PROCESS_TIMEOUT,
     SCRIPTS_DIR,
     SENTINEL,
     _environment,
-    _tool,
     _write_inert_stub,
 )
 
-RUNNERS = [
-    pytest.param(
-        "python",
-        marks=pytest.mark.skipif(
-            sys.platform == "win32",
-            reason="Unix cleanup runs on Linux/macOS",
-        ),
-    ),
-    "pwsh",
-]
+RUNNERS = ["python"]
 
 MM_PY = SCRIPTS_DIR / "mm.py"
 
@@ -63,24 +55,6 @@ if grep -qE -e "$2" "$MM_PROCESS_FIXTURE"; then
     exit 0
 fi
 exit 1
-"""
-
-PROCESS_SNAPSHOT_OVERRIDE = r"""
-function Get-CleanupProcessSnapshot {
-    if ($env:MM_PROCESS_SNAPSHOT_ERROR) { throw $env:MM_PROCESS_SNAPSHOT_ERROR }
-    $entries = @()
-    if ($env:MM_PROCESS_FIXTURE) {
-        $raw = Get-Content -LiteralPath $env:MM_PROCESS_FIXTURE -Raw -Encoding utf8
-        if (-not [string]::IsNullOrWhiteSpace($raw)) { $entries = @($raw | ConvertFrom-Json) }
-    }
-    return @($entries | ForEach-Object {
-        [PSCustomObject]@{
-            Name        = [string]$_.Name
-            ProcessId   = [int]$_.ProcessId
-            CommandLine = if ($_.PSObject.Properties['CommandLine']) { $_.CommandLine } else { $null }
-        }
-    })
-}
 """
 
 # id: (fixture command lines, precondition, guarded tool, reason substring)
@@ -186,7 +160,10 @@ WINDOWS_BLOCKING = {
 
 # id: (fixture entries, precondition)
 WINDOWS_ALLOWED = {
-    "nothing-running": ([], "process_stopped:pip"),
+    "nothing-protected-running": (
+        [{"Name": "System", "ProcessId": 4, "CommandLine": None}],
+        "process_stopped:pip",
+    ),
     "editor-with-pip-filename": (
         [
             {
@@ -334,50 +311,40 @@ def _run_python(
     return result, _read_records(output)
 
 
-def _copied_scripts(tmp_path: Path) -> Path:
-    """Scripts copy whose process snapshot reads the fixture instead of CIM."""
-    copied = tmp_path / "scripts"
-    shutil.copytree(SCRIPTS_DIR, copied)
-    helper = copied / "common" / "windows-helpers.ps1"
-    with helper.open("a", encoding="utf-8") as handle:
-        handle.write(PROCESS_SNAPSHOT_OVERRIDE)
-    return copied
-
-
-def _run_pwsh(
+def _run_windows_python(
     items: list[dict],
     tmp_path: Path,
     bin_dir: Path,
     name: str,
     fixture: Path,
     extra_env: dict[str, str] | None = None,
-) -> tuple[subprocess.CompletedProcess, list[dict]]:
+) -> tuple[SimpleNamespace, list[dict]]:
+    """Run the Python manifest loop with a fake bounded CIM process result."""
     manifest = tmp_path / f"manifest-{name}.json"
     output = tmp_path / f"output-{name}"
+    output.mkdir(exist_ok=True)
     manifest.write_text(json.dumps(items), encoding="utf-8")
-    copied = _copied_scripts(tmp_path)
-    env = _environment(tmp_path, bin_dir)
-    env["MM_PROCESS_FIXTURE"] = str(fixture)
-    env.update(extra_env or {})
-    result = subprocess.run(
-        [
-            _tool("pwsh"),
-            "-NoProfile",
-            "-File",
-            str(copied / "cleanup.ps1"),
-            "-Manifest",
-            str(manifest),
-            "-OutputDir",
-            str(output),
-            "-Execute",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=PROCESS_TIMEOUT,
-        env=env,
-        cwd=tmp_path,
+    error = (extra_env or {}).get("MM_PROCESS_SNAPSHOT_ERROR", "")
+    entries = json.loads(fixture.read_text(encoding="utf-8") or "[]")
+
+    class FakeProbes:
+        def query(self, probe: str) -> list:
+            assert probe == "processes"
+            if error:
+                raise RuntimeError(error)
+            return entries
+
+    environment = locations.Environment(
+        os_name="windows", home=str(tmp_path), variables=_environment(tmp_path, bin_dir)
     )
+    with (
+        mock.patch("mm.cleanup.guards.WindowsProbes", FakeProbes),
+        mock.patch("mm.cleanup.runner._free_space", return_value=0),
+    ):
+        status = cleanup_runner.run(
+            manifest, output / "cleanup-log.jsonl", True, environment
+        )
+    result = SimpleNamespace(returncode=status, stderr="")
     return result, _read_records(output)
 
 
@@ -483,7 +450,7 @@ def test_windows_runtime_hosted_process_blocks_cache_cleanup(
         item, target = _guarded_temp_item(tmp_path, case, precondition)
     else:
         item, target = _guarded_cache_item(tmp_path, tool, precondition)
-    result, records = _run_pwsh([item], tmp_path, bin_dir, case, fixture)
+    result, records = _run_windows_python([item], tmp_path, bin_dir, case, fixture)
     assert records[0]["outcome"] == "skipped_precondition", (records, result.stderr)
     assert reason in records[0]["stderr"], records[0]
     assert result.returncode == 0, result.stderr
@@ -496,7 +463,7 @@ def test_windows_unrelated_process_allows_cleanup(tmp_path: Path, case: str) -> 
     bin_dir = _prepare_bin_dir(tmp_path)
     fixture = _write_fixture(tmp_path, case, json.dumps(entries))
     item, target = _guarded_temp_item(tmp_path, case, precondition)
-    result, records = _run_pwsh([item], tmp_path, bin_dir, case, fixture)
+    result, records = _run_windows_python([item], tmp_path, bin_dir, case, fixture)
     assert records[0]["outcome"] == "executed", (records, result.stderr)
     assert result.returncode == 0, result.stderr
     assert not target.exists()
@@ -512,7 +479,7 @@ def test_windows_unreadable_process_state_fails_closed(
     bin_dir = _prepare_bin_dir(tmp_path)
     fixture = _write_fixture(tmp_path, case, json.dumps(entries))
     item, target = _guarded_temp_item(tmp_path, case, precondition)
-    result, records = _run_pwsh(
+    result, records = _run_windows_python(
         [item], tmp_path, bin_dir, case, fixture, extra_env=extra_env
     )
     assert records[0]["outcome"] == "skipped_precondition", (records, result.stderr)
@@ -525,7 +492,7 @@ def test_empty_process_guard_refuses(tmp_path: Path, runner: str) -> None:
     bin_dir = _prepare_bin_dir(tmp_path)
     fixture = _write_fixture(tmp_path, f"empty-{runner}", "")
     item, target = _guarded_temp_item(tmp_path, "empty", "process_stopped:")
-    run = _run_python if runner == "python" else _run_pwsh
+    run = _run_python if runner == "python" else _run_windows_python
     result, records = run([item], tmp_path, bin_dir, f"empty-{runner}", fixture)
     assert records[0]["outcome"] == "skipped_precondition", (records, result.stderr)
     assert "Empty process guard" in records[0]["stderr"], records[0]
@@ -556,7 +523,7 @@ def test_blocked_item_does_not_stop_the_rest_of_the_manifest(
         tmp_path, "blocked", "process_stopped:pip"
     )
     unguarded, unguarded_target = _guarded_temp_item(tmp_path, "unguarded", "none")
-    run = _run_python if runner == "python" else _run_pwsh
+    run = _run_python if runner == "python" else _run_windows_python
     result, records = run(
         [blocked, unguarded], tmp_path, bin_dir, f"continues-{runner}", fixture
     )

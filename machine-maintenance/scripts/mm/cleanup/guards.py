@@ -19,6 +19,7 @@ from pathlib import Path
 
 from .. import locations
 from ..osprobes.posix import pgrep_full_match
+from ..osprobes.win import WindowsProbes, reparse_point_ancestor
 from ..proc import ProcResult, run_bounded
 
 Runner = Callable[..., ProcResult]
@@ -88,6 +89,53 @@ def processes_stopped(
                 f"Process inspection failed ({result.exit_code}): "
                 f"{result.stderr.strip()}",
             )
+    return True, ""
+
+
+def windows_processes_stopped(names: list[str], snapshot=None) -> tuple[bool, str]:
+    """Match protected operations against one bounded CIM process snapshot."""
+    try:
+        processes = (
+            snapshot() if snapshot is not None else WindowsProbes().query("processes")
+        )
+        if not isinstance(processes, list) or not processes:
+            raise ValueError("process snapshot is empty or not a list")
+    except Exception as exc:
+        return False, f"Process inspection failed: {exc}"
+    patterns = [(name, PROCESS_OPERATIONS.get(name, re.escape(name))) for name in names]
+    for process in processes:
+        if not isinstance(process, Mapping):
+            return False, "Process inspection failed: malformed process entry"
+        raw_name = process.get("Name")
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            return False, "Process inspection failed: process has no usable Name"
+        name = os.path.splitext(os.path.basename(raw_name))[0]
+        for _protected, pattern in patterns:
+            if re.fullmatch(pattern, name, re.IGNORECASE):
+                return False, f"Process '{name}' is running"
+        if not re.fullmatch(
+            r"node|pythonw?[0-9.]*|py|pwsh|powershell", name, re.IGNORECASE
+        ):
+            continue
+        command_line = process.get("CommandLine")
+        if not isinstance(command_line, str) or not command_line.strip():
+            return (
+                False,
+                f"Cannot inspect command line for runtime '{name}' "
+                f"(PID {process.get('ProcessId')}); refusing",
+            )
+        for _protected, pattern in patterns:
+            match = re.search(
+                rf"(?:^|[\\/\s\"'])(?:{pattern})(?:-cli)?(?:[.\s\"'\\/]|$)",
+                command_line,
+                re.IGNORECASE,
+            )
+            if match:
+                return (
+                    False,
+                    f"Runtime '{name}' is running a protected operation "
+                    f"(PID {process.get('ProcessId')})",
+                )
     return True, ""
 
 
@@ -179,22 +227,23 @@ def worktree_verified(
                 )
         if not item.get("merge_ref") or not item.get("audited_head"):
             return False, "Worktree merge evidence is missing; re-run the audit"
-        ancestry = _git(
-            environment,
-            runner,
-            target_path,
-            "merge-base",
-            "--is-ancestor",
-            str(item["audited_head"]),
-            str(item["merge_head"]),
-        )
-        if ancestry.error:
-            return (
-                False,
-                f"Worktree verification failed: {ancestry.error}; re-run the audit",
+        if item.get("merge_proof", "ancestor") != "squash_merged":
+            ancestry = _git(
+                environment,
+                runner,
+                target_path,
+                "merge-base",
+                "--is-ancestor",
+                str(item["audited_head"]),
+                str(item["merge_head"]),
             )
-        if ancestry.exit_code != 0:
-            return False, "Audited commit is no longer merged; re-run the audit"
+            if ancestry.error:
+                return (
+                    False,
+                    f"Worktree verification failed: {ancestry.error}; re-run the audit",
+                )
+            if ancestry.exit_code != 0:
+                return False, "Audited commit is no longer merged; re-run the audit"
     except (OSError, ValueError) as exc:
         return False, f"Worktree verification failed: {exc}; re-run the audit"
     return True, ""
@@ -218,8 +267,12 @@ def check_precondition(
         ]
         if not names:
             return False, "Empty process guard"
+        if environment.os_name == "windows":
+            return windows_processes_stopped(names)
         return processes_stopped(names, environment, runner)
     if precondition == "no_uv_lock":
+        if environment.os_name == "windows":
+            return windows_processes_stopped(["uv"])
         return processes_stopped(["uv"], environment, runner)
     if precondition == "worktree_clean":
         if not target_path or not os.path.isdir(target_path):
@@ -264,6 +317,19 @@ def cache_target_verified(
             return False, f"Approved cache path is a symlink: {target_path}"
         if not target.is_dir():
             return False, f"Approved cache path is not a directory: {target_path}"
+        if environment.os_name == "windows":
+            try:
+                reparse = reparse_point_ancestor(target_path)
+            except OSError as exc:
+                return (
+                    False,
+                    f"Approved cache path could not be inspected for reparse points: {exc}",
+                )
+            if reparse:
+                return (
+                    False,
+                    f"Approved cache path or an ancestor is a reparse point: {reparse}",
+                )
         result = runner(
             query,
             timeout=CACHE_QUERY_TIMEOUT_SECONDS,
@@ -277,7 +343,8 @@ def cache_target_verified(
                 f"{tool} cache location query exited {result.exit_code}: "
                 f"{result.stderr.strip()}",
             )
-        reported = result.stdout.removesuffix("\n")
+        # pip ends its line with CRLF on Windows.
+        reported = result.stdout.removesuffix("\n").removesuffix("\r")
         if not reported or "\n" in reported:
             return (
                 False,

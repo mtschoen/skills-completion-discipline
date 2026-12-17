@@ -52,6 +52,11 @@ def _iso_utc(timestamp: float) -> str:
     )
 
 
+# stat.IO_REPARSE_TAG_MOUNT_POINT, which only Windows defines. A junction is
+# not a symlink to os.scandir, and its contents live outside the tree.
+_JUNCTION_TAG = 0xA0000003
+
+
 def measure_tree(
     target: str | os.PathLike[str],
     *,
@@ -105,6 +110,9 @@ def measure_tree(
                 if entry.is_symlink():
                     continue
                 if entry.is_dir(follow_symlinks=False):
+                    info = entry.stat(follow_symlinks=False)
+                    if getattr(info, "st_reparse_tag", 0) == _JUNCTION_TAG:
+                        continue
                     pending.append(entry.path)
                     continue
                 if not entry.is_file(follow_symlinks=False):

@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import stat
+import sys
 from collections.abc import Callable
+from pathlib import Path
 
 from ..proc import ProcResult, run_bounded
 
@@ -43,6 +48,45 @@ VALUE_KINDS = {
     10: "ResourceRequirementsList",
     11: "QWord",
 }
+
+
+def reparse_point_ancestor(target_path: str) -> str:
+    """Return the first symlink, junction or reparse point in the path chain."""
+    current = Path(target_path).absolute()
+    while True:
+        metadata = os.lstat(current)
+        attributes = getattr(metadata, "st_file_attributes", 0)
+        if (
+            stat.S_ISLNK(metadata.st_mode)
+            or attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            return str(current)
+        if current.parent == current:
+            return ""
+        current = current.parent
+
+
+# ConvertTo-Json writes Get-Volume's DriveType as the number 3, not the name.
+FIXED_DRIVE_TYPES = (3, "Fixed")
+
+
+def fixed_volume_free_space(volumes, *, usage=shutil.disk_usage) -> dict[str, int]:
+    """Map each readable fixed drive letter to its current free bytes."""
+    free = {}
+    try:
+        rows = volumes()
+    except Exception as exc:
+        print(f"Warning: volume free-space probe failed: {exc}", file=sys.stderr)
+        return free
+    for row in rows:
+        if row.get("DriveType") not in FIXED_DRIVE_TYPES or not row.get("DriveLetter"):
+            continue
+        letter = str(row["DriveLetter"])
+        try:
+            free[letter] = usage(f"{letter}:\\").free
+        except OSError:
+            continue
+    return free
 
 
 class ProbeError(RuntimeError):

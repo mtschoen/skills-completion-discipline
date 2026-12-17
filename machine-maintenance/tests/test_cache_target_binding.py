@@ -30,21 +30,9 @@ EXPECTED = {
     "symlink-target": ("refused", 2, "symlink"),
 }
 
-# Reasons the two runners word differently for the same refused scenario.
-RUNNER_REASONS = {("symlink-target", "pwsh"): "reparse point"}
-
 SCENARIOS = list(EXPECTED)
 
-RUNNERS = [
-    pytest.param(
-        "python",
-        marks=pytest.mark.skipif(
-            sys.platform == "win32",
-            reason="Unix cleanup runs on Linux/macOS",
-        ),
-    ),
-    "pwsh",
-]
+RUNNERS = ["python"]
 
 
 def _tool(name: str) -> str:
@@ -231,30 +219,16 @@ def _run_cleanup(
     manifest = tmp_path / f"manifest-{name}.json"
     output = tmp_path / f"output-{name}"
     manifest.write_text(json.dumps(items), encoding="utf-8")
-    command = (
-        [
-            sys.executable,
-            str(MM_PY),
-            "cleanup",
-            "--manifest",
-            str(manifest),
-            "--output-dir",
-            str(output),
-            "--execute",
-        ]
-        if runner == "python"
-        else [
-            _tool("pwsh"),
-            "-NoProfile",
-            "-File",
-            str(SCRIPTS_DIR / "cleanup.ps1"),
-            "-Manifest",
-            str(manifest),
-            "-OutputDir",
-            str(output),
-            "-Execute",
-        ]
-    )
+    command = [
+        sys.executable,
+        str(MM_PY),
+        "cleanup",
+        "--manifest",
+        str(manifest),
+        "--output-dir",
+        str(output),
+        "--execute",
+    ]
     result = subprocess.run(
         command,
         capture_output=True,
@@ -293,7 +267,6 @@ def test_cleanup_binds_package_cache_to_approved_target(
         runner, [case["item"]], tmp_path, case["bin_dir"], scenario
     )
     outcome, status, reason = EXPECTED[scenario]
-    reason = RUNNER_REASONS.get((scenario, runner), reason)
     record = records[0]
     assert record["kind"] == "cache_pip"
     assert record["outcome"] == outcome, (record, result.stderr)
@@ -389,9 +362,14 @@ def test_windows_cleanup_rejects_a_reparse_point_ancestor(tmp_path: Path) -> Non
         "classification": "safe-mechanical",
         "precondition": "none",
     }
-    result, records = _run_cleanup("pwsh", [item], tmp_path, bin_dir, "reparse")
-    assert records[0]["outcome"] == "refused", (records, result.stderr)
-    assert result.returncode == 2, result.stderr
-    assert "reparse point" in records[0]["stderr"], records[0]
+    from mm import locations
+    from mm.cleanup import guards
+
+    environment = locations.Environment(
+        os_name="windows", home=str(tmp_path), variables=_environment(tmp_path, bin_dir)
+    )
+    allowed, reason = guards.cache_target_verified(kind, item["path"], environment)
+    assert not allowed
+    assert "reparse point" in reason
     assert (approved / SENTINEL).exists()
     assert not _invocations(log)
