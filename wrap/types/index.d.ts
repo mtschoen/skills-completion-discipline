@@ -3,6 +3,7 @@ export type WrapSession = {
   isWrapDone: boolean
   turnsCompleted: number
   isNudgeFired: boolean
+  isCeilingNudgeFired?: boolean
 }
 
 declare module 'claude-code' {

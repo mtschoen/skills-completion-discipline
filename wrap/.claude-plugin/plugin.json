@@ -1,7 +1,7 @@
 {
   "name": "wrap",
   "version": "0.3.0",
-  "description": "Wrap companion for Claude Code: prompts an idle session to resume or wrap before idle compaction, nudges once when context grows large, and says at exit when a session ended without a wrap",
+  "description": "Wrap companion for Claude Code: prompts an idle session to resume or wrap before idle compaction, nudges at 250K and again at 300K tokens of context (once each), and says at exit when a session ended without a wrap",
   "author": {
     "name": "Matt Schoen"
   },
@@ -22,7 +22,7 @@
     "nudgeTokens": {
       "type": "string",
       "title": "Context tokens before the wrap nudge",
-      "description": "Once the session's context reaches this many tokens, the next prompt carries one soft note asking the model to wrap in chain mode at a natural stopping point. It fires once per session and never runs the wrap itself.",
+      "description": "Once the session's context reaches this many tokens, the next prompt carries one soft note asking the model to wrap in chain mode at a natural stopping point. Each of its two stages (this threshold, then 300K) fires once per session, and it never runs the wrap itself.",
       "default": "250000"
     },
     "prompt": {

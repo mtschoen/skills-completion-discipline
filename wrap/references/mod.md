@@ -2,7 +2,7 @@
 
 ## Applicability
 
-Explains the wrap mod, which has three behaviours in Claude Code: an idle check that prompts a session sitting near the prompt-cache cliff to resume or wrap, a one-time context nudge when the context grows large, and an exit reminder when a session ends without a wrap. Use when the owner asks how idle wrap works, why a session wrapped itself, resumed on its own or carried a wrap note, why a line appeared after exit, or how to tune or disable any of it.
+Explains the wrap mod, which has three behaviours in Claude Code: an idle check that prompts a session sitting near the prompt-cache cliff to resume or wrap, a context nudge when the context grows large (one at the threshold, one past 300K), and an exit reminder when a session ends without a wrap. Use when the owner asks how idle wrap works, why a session wrapped itself, resumed on its own or carried a wrap note, why a line appeared after exit, or how to tune or disable any of it.
 
 A Claude Code mod, not a procedure. The directory carries a plugin manifest
 and a hooks module, so Claude Code loads it in every session from the skills
@@ -64,16 +64,19 @@ Triggers on a session that sat idle. It never wraps a session that is not intera
 
 ## Context nudge
 
-Triggers once per session, on the first prompt (a background-task
-notification counts) submitted after the context reaches the nudge threshold
-(default 250,000 tokens). It adds one soft note beside that prompt asking the model to run the wrap skill in chain mode at
+Has two stages, each sent once per session, on the first prompt (a
+background-task notification counts) submitted after the context reaches it:
+the nudge threshold (default 250,000 tokens), then 300,000 tokens. A session
+that first reaches 300,000 tokens gets only the second stage. The second
+note says the session is past the soft ceiling; otherwise the two are the
+same. Each adds one soft note beside that prompt asking the model to run the wrap skill in chain mode at
 a natural stopping point, and says plainly that in-progress work should not be
-interrupted. It never runs the wrap itself, never fires a second time in the
+interrupted. It never runs the wrap itself, never repeats a stage in the
 session (two prompts submitted at once share one nudge, a prompt that is
 refused does not use it up), and never fires on a subagent's turn, a slash command, or a prompt the
 mod submitted itself. It never fires while a wrap is running, pending or
 done; the owner's next prompt after a wrap clears that.
-The note carries the same sentence and 300K figure as the legacy `wrap_nudge.py`; on an exact half thousand the displayed figure can differ by 1K (250,500 tokens reads 251K here, 250K there).
+The notes carry the same sentences and 300K figure as the legacy `wrap_nudge.py` stages; on an exact half thousand the displayed figure can differ by 1K (250,500 tokens reads 251K here, 250K there).
 
 Any end of the session, a `/clear` included, turns all three behaviours off
 until the next session start. The one exception is an in-REPL `/resume`: it ends
@@ -108,7 +111,7 @@ right after it sees the wrap. The idle turn's outcome is judged by the prompt
 it submitted, even if a reload changed the configured prompt meanwhile.
 
 State saved for a reload holds outcomes only: whether a wrap finished, the
-turn count and whether the nudge fired. An idle prompt still running belongs
+turn count and whether each nudge stage fired. An idle prompt still running belongs
 to the copy of the mod that sent it, so it is never stored; a fresh copy that
 cannot see it arms the idle check again. It is written one write at a time,
 each followed by a fresh read of the wrap state, so the latest state is what
@@ -158,7 +161,7 @@ and win over the settings.
 | `idleMinutes` | `WRAP_MOD_IDLE_MINUTES` | `50` | Minutes idle before the wrap prompt is submitted |
 | `minTokens` | `WRAP_MOD_MIN_TOKENS` | `60000` | Context tokens below which an idle session is left alone |
 | `prompt` | `WRAP_MOD_PROMPT` | the resume-or-wrap prompt | The text submitted instead of the default prompt; plain text goes to the model, a slash command (such as `/wrap --fast`) runs as typed with no resume check |
-| `nudgeTokens` | `WRAP_MOD_NUDGE_TOKENS` | `250000` | Context tokens at which the one-time nudge fires |
+| `nudgeTokens` | `WRAP_MOD_NUDGE_TOKENS` | `250000` | Context tokens at which the first nudge stage fires (the second is fixed at 300K) |
 | (none) | `WRAP_MOD_DISABLED` | unset | `1` turns all three behaviours off for the session |
 
 Pair the mod with `"idleCompaction": false` in user settings so nothing

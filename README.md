@@ -30,7 +30,7 @@ and asks a question that has to be answered before the work can be handed over.
 
 The `wrap` skill directory is also a Claude Code mod: it runs the wrap in a
 session that has sat idle near the prompt-cache cliff, so an abandoned session is
-wrapped instead of compacted. It also nudges once at 250K tokens of context and
+wrapped instead of compacted. It also nudges at 250K and again at 300K tokens of context (once each) and
 prints an exit reminder when a session ends without a wrap. See [`wrap/references/mod.md`](wrap/references/mod.md).
 
 They compose deliberately, and in that order. The first four settle the change

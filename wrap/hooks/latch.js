@@ -41,7 +41,10 @@ export const latch = {
   pendingModSubmission: false,
   timer: null,
   // Nudge state
+  // Stage one (at the threshold) was sent, or stage two superseded it
   isNudgeFired: false,
+  // Stage two (past the soft ceiling) was sent
+  isCeilingNudgeFired: false,
   // Held while a prompt carrying the nudge is still being accepted; not persisted
   nudgeReservation: null,
   // The start gate: a promise for the whole of the session.start that is
@@ -181,6 +184,8 @@ function snapshot() {
     isWrapDone: latch.isWrapDone,
     turnsCompleted: latch.turnsCompleted,
     isNudgeFired: latch.isNudgeFired,
+    // Written only once true, so a store from before stage two reads as not sent
+    ...(latch.isCeilingNudgeFired ? { isCeilingNudgeFired: true } : {}),
   }
 }
 
@@ -246,6 +251,7 @@ export async function resetForNewSession() {
   latch.isBusy = false
   latch.turnsCompleted = 0
   latch.isNudgeFired = false
+  latch.isCeilingNudgeFired = false
   latch.nudgeReservation = null
   latch.pendingModSubmission = false
   latch.wrapAttemptSeq = 0
@@ -271,6 +277,7 @@ export async function restore($) {
     latch.isWrapSubmitted = latch.isWrapDone || latch.isWrapInFlight
     latch.turnsCompleted = Number.isFinite(value.turnsCompleted) ? value.turnsCompleted : 0
     latch.isNudgeFired = value.isNudgeFired === true
+    latch.isCeilingNudgeFired = value.isCeilingNudgeFired === true
     lastPersisted = JSON.stringify(snapshot())
   } catch (error) {
     $.ui.log('could not restore wrap state: ' + describe(error))

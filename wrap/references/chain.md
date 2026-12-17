@@ -4,7 +4,7 @@ Chain mode runs the normal wrap with Phase 0 branch **w** (wrap with a handoff).
 
 ## Triggers and order
 
-The owner can say "wrap and keep going in a fresh session", "wrap and continue", "chain", or "hand off and keep going". The other trigger is agent-statusline's `wrap_nudge.py`, a `UserPromptSubmit` hook that fires once per session past 250K tokens of context. This is a soft nudge: finish the in-flight ask or plan task, then chain at the next natural stopping point. There is no hard ceiling; a session that needs to run long keeps going.
+The owner can say "wrap and keep going in a fresh session", "wrap and continue", "chain", or "hand off and keep going". The other trigger is the wrap mod's context nudge (`wrap/hooks/nudge.js`), which sends one note past 250K tokens of context and one more past 300K, once each per session. This is a soft nudge: finish the in-flight ask or plan task, then chain at the next natural stopping point. There is no hard ceiling; a session that needs to run long keeps going.
 
 1. Announce **w plus chain mode** and the unfinished asks before Phase 1.
 2. Run all normal wrap phases, preparing the handoff during memory offload and finalizing it after cleanup, before Phase 4's closing lines.

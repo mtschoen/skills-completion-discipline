@@ -200,3 +200,124 @@ for (const acceptedAt of ['after the start', 'during the restore read'] as const
     expect((stored.get('session') as any).isNudgeFired).toBe(true)
   })
 }
+
+// The owner relies on both stages: a caution at the threshold and one
+// escalation past 300K (owner ruling 2026-12-16; see AGENTS.md). Removing
+// either one must fail here.
+const TAIL =
+  ' This is a soft signal: do not interrupt in-progress work. ' +
+  'Once the current ask or plan task reaches a natural stopping point, ' +
+  'run the wrap skill in chain mode: wrap with a handoff and continue ' +
+  'in a fresh background session. If work genuinely needs to keep going ' +
+  'long, keep going; there is no hard ceiling. Skip this if a wrap or ' +
+  'chain already happened or the owner declined this session.'
+const STAGE_ONE_TEXT =
+  'This session is around 260K tokens of context. Model recall ' +
+  'degrades as the window fills, and every turn re-reads the full ' +
+  'context, so past ~300K it is usually worth winding down.' +
+  TAIL
+const STAGE_TWO_TEXT =
+  'This session is around 310K tokens of context, past the ' +
+  '~300K soft ceiling where model recall degrades and every ' +
+  'turn re-reads a large prefix.' +
+  TAIL
+
+function usageAt(read: () => number) {
+  return () => ({ value: { context: { tokens: read(), window: 1000000, percent: 26 }, rateLimits: [] } })
+}
+
+test('the two stages carry their exact texts', async ($, on) => {
+  let tokens = 260000
+  const { contexts } = await start($, on, { onUsage: usageAt(() => tokens) })
+  await $.prompt.submit({ text: 'one', wait: false })
+  tokens = 310000
+  await $.prompt.submit({ text: 'two', wait: false })
+  expect(contexts[0]).toEqual([STAGE_ONE_TEXT])
+  expect(contexts[1]).toEqual([STAGE_TWO_TEXT])
+})
+
+test('each stage fires once as the context grows, and nothing after', async ($, on) => {
+  let tokens = 260000
+  const { contexts, stored } = await start($, on, { onUsage: usageAt(() => tokens) })
+  const sizes = [260000, 270000, 310000, 320000, 350000, 450000]
+  for (const [index, size] of sizes.entries()) {
+    tokens = size
+    await $.prompt.submit({ text: 'prompt ' + index, wait: false })
+  }
+  expect(contexts.map((context) => context.length)).toEqual([1, 0, 1, 0, 0, 0])
+  expect(contexts[0][0]).toMatch(/around 260K tokens/)
+  expect(contexts[2][0]).toMatch(/around 310K tokens of context, past the ~300K soft ceiling/)
+  expect(stored.get('session')).toEqual({ isWrapDone: false, turnsCompleted: 0, isNudgeFired: true, isCeilingNudgeFired: true })
+})
+
+test('a session that jumps straight past 300K gets only the second stage', async ($, on) => {
+  let tokens = 310000
+  const { contexts } = await start($, on, { onUsage: usageAt(() => tokens) })
+  await $.prompt.submit({ text: 'one', wait: false })
+  tokens = 200000
+  await $.prompt.submit({ text: 'two', wait: false })
+  tokens = 270000
+  await $.prompt.submit({ text: 'three', wait: false })
+  expect(contexts.map((context) => context.length)).toEqual([1, 0, 0])
+  expect(contexts[0][0]).toBe(STAGE_TWO_TEXT)
+})
+
+test('a reload after the first stage still sends the second', async ($, on) => {
+  const stored = new Map<string, unknown>([
+    ['session', { isWrapDone: false, turnsCompleted: 2, isNudgeFired: true }],
+  ])
+  const { contexts } = await start($, on, { tokens: 310000, stored })
+  await $.prompt.submit({ text: 'hello', wait: false })
+  expect(contexts[0]).toEqual([STAGE_TWO_TEXT])
+})
+
+test('a reload after the second stage sends nothing', async ($, on) => {
+  const stored = new Map<string, unknown>([
+    ['session', { isWrapDone: false, turnsCompleted: 2, isNudgeFired: true, isCeilingNudgeFired: true }],
+  ])
+  const { contexts } = await start($, on, { tokens: 450000, stored })
+  await $.prompt.submit({ text: 'hello', wait: false })
+  expect(contexts[0]).toEqual([])
+})
+
+test('a dropped second-stage prompt does not spend it', async ($, on) => {
+  let tokens = 260000
+  let isDropping = false
+  const { contexts } = await start($, on, {
+    onUsage: usageAt(() => tokens),
+    onPromptSubmit: ($, e) => (isDropping ? { drop: 'refused' } : { text: e.text }),
+  })
+  await $.prompt.submit({ text: 'one', wait: false })
+  tokens = 310000
+  isDropping = true
+  await $.prompt.submit({ text: 'two', wait: false })
+  isDropping = false
+  await $.prompt.submit({ text: 'three', wait: false })
+  expect(contexts[2]).toEqual([STAGE_TWO_TEXT])
+})
+
+test('neither stage fires after a wrap', async ($, on) => {
+  let tokens = 1000
+  const { contexts } = await start($, on, { onUsage: usageAt(() => tokens) })
+  await $.prompt.submit({ text: '/wrap', wait: false })
+  await runWrapSkill($)
+  tokens = 260000
+  await completeTurn($)
+  const notification = { text: '<task-notification>x</task-notification>', wait: false, isMeta: true, origin: { kind: 'task-notification' } }
+  await $.prompt.submit(notification as any)
+  tokens = 310000
+  await $.prompt.submit(notification as any)
+  expect(contexts[1]).toEqual([])
+  expect(contexts[2]).toEqual([])
+})
+
+test('a task notification carries the second stage', async ($, on) => {
+  const { contexts } = await start($, on, { tokens: 310000 })
+  await $.prompt.submit({
+    text: '<task-notification>x</task-notification>',
+    wait: false,
+    isMeta: true,
+    origin: { kind: 'task-notification' },
+  })
+  expect(contexts[0]).toEqual([STAGE_TWO_TEXT])
+})
