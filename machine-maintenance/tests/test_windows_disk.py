@@ -205,3 +205,46 @@ def test_cache_targets_come_from_resolver_and_raw_census() -> None:
     finding = next(item for item in result.findings if item.kind == "cache_uv")
     assert finding.path == cache
     assert "source: table" in finding.evidence
+
+
+class VolumeProbes(Probes):
+    """Reports Get-Volume rows the way ConvertTo-Json writes them."""
+
+    def __init__(self, volumes):
+        super().__init__(ProcResult(argv=(), exit_code=1))
+        self.volumes = volumes
+
+    def query(self, name):
+        return self.volumes if name == "volumes" else []
+
+
+@pytest.mark.parametrize(
+    ("fixed", "removable"),
+    [(3, 2), ("Fixed", "Removable")],
+    ids=["numeric", "named"],
+)
+def test_other_drives_scan_every_fixed_drive_except_c(fixed, removable) -> None:
+    """ConvertTo-Json writes DriveType as 3 for a fixed drive, never the name."""
+    volumes = [
+        {"DriveLetter": "C", "DriveType": fixed},
+        {"DriveLetter": "D", "DriveType": fixed},
+        {"DriveLetter": "E", "DriveType": removable},
+    ]
+    listed = []
+
+    def list_dir(path):
+        listed.append(path)
+        return [Entry(path + "model-cache", directory=True)] if path == "D:\\" else []
+
+    result = windows_disk.run(
+        environment(),
+        probes=VolumeProbes(volumes),
+        runner=lambda argv, **kwargs: ProcResult(argv=argv, exit_code=1),
+        measure=lambda path, **kwargs: measured(1024),
+        directory_exists=lambda path: False,
+        file_exists=lambda path: False,
+        list_dir=list_dir,
+        skip_elevated=True,
+    )
+    assert listed == ["D:\\"]
+    assert [row["path"] for row in result.raw["other_drives"]] == ["D:\\model-cache"]

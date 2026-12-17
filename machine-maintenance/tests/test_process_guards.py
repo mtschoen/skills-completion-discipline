@@ -26,7 +26,10 @@ from test_cache_target_binding import (
     _write_inert_stub,
 )
 
-RUNNERS = ["python"]
+# The Unix runner drives mm.py against a stub pgrep, which only exists on a Unix
+# host. The Windows runner injects the bounded CIM result in process, so it runs
+# on every host and is the only one a Windows host can drive.
+RUNNERS = ["windows"] if sys.platform == "win32" else ["python", "windows"]
 
 MM_PY = SCRIPTS_DIR / "mm.py"
 

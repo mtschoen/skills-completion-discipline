@@ -12,7 +12,12 @@ from pathlib import PureWindowsPath
 from .. import locations
 from ..findings import Finding, format_bytes
 from ..measure import TreeMeasure, measure_tree
-from ..osprobes.win import ProbeError, RegistryMissing, WindowsProbes
+from ..osprobes.win import (
+    FIXED_DRIVE_TYPES,
+    ProbeError,
+    RegistryMissing,
+    WindowsProbes,
+)
 from ..proc import ProcResult, run_bounded
 from . import SectionResult
 from .cache_specs import (
@@ -504,7 +509,11 @@ def run(
         blocked.append(str(exc))
     for volume in volumes:
         letter = volume.get("DriveLetter")
-        if not letter or letter == "C" or volume.get("DriveType") != "Fixed":
+        if (
+            not letter
+            or letter == "C"
+            or volume.get("DriveType") not in FIXED_DRIVE_TYPES
+        ):
             continue
         root = f"{letter}:\\"
         try:

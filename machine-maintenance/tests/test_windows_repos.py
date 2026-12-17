@@ -25,10 +25,21 @@ def git(home: Path, *args: str) -> str:
 
 
 def environment(home: Path):
+    """A host view whose %TEMP% lies under ``home``, never the machine's own.
+
+    The audit counts stray git checkouts in the ``Temp`` folder under
+    %LOCALAPPDATA%, so a view that inherited the real variable would scan the
+    host's temporary directory and fail wherever that holds a checkout.
+    """
     return locations.Environment(
         "windows",
         str(home),
-        {**os.environ, "HOME": str(home), "USERPROFILE": str(home)},
+        {
+            **os.environ,
+            "HOME": str(home),
+            "USERPROFILE": str(home),
+            "LOCALAPPDATA": str(home / "AppData" / "Local"),
+        },
     )
 
 

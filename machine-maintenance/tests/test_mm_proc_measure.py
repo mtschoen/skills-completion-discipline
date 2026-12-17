@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 from mm import measure, proc
+from stubtools import write_stub_tool
 
 
 def test_run_bounded_captures_streams_and_status(tmp_path: Path) -> None:
@@ -54,10 +55,7 @@ def test_run_bounded_empty_environment_does_not_inherit_the_parent_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    tool = bin_dir / "isolated-tool"
-    tool.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-    tool.chmod(0o755)
+    write_stub_tool(bin_dir, "isolated-tool")
     monkeypatch.setenv("PATH", str(bin_dir))
     result = proc.run_bounded(["isolated-tool"], env={})
     assert result.ok is False
@@ -102,14 +100,8 @@ def test_cmd_shim_metacharacters_are_named() -> None:
 def test_run_bounded_refuses_metacharacters_for_a_cmd_shim(tmp_path: Path) -> None:
     """The gate is wired into the launcher, proven with a .cmd stub on PATH."""
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
     marker = tmp_path / "ran.txt"
-    stub = bin_dir / "tool.cmd"
-    stub.write_text(
-        f"#!/bin/sh\nprintf 'ran %s\\n' \"$*\" >> {marker}\nexit 0\n",
-        encoding="utf-8",
-    )
-    stub.chmod(0o755)
+    write_stub_tool(bin_dir, "tool.cmd", log=marker)
     result = proc.run_bounded(
         ["tool.cmd", "cache", "clean", "a&b"],
         env={"PATH": str(bin_dir)},
@@ -123,7 +115,7 @@ def test_run_bounded_refuses_metacharacters_for_a_cmd_shim(tmp_path: Path) -> No
         ["tool.cmd", "cache", "clean"], env={"PATH": str(bin_dir)}, cwd=tmp_path
     )
     assert allowed.ok is True, allowed.error
-    assert marker.read_text(encoding="utf-8").startswith("ran cache clean")
+    assert marker.read_text(encoding="utf-8").strip() == "cache clean"
 
 
 def _tree(root: Path, files: int, size: int = 10) -> int:

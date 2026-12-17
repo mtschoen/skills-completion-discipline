@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -11,10 +12,39 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 from mm.osprobes import win
 from mm.proc import ProcResult
 
+SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
+NATIVE_MODULES = ("ctypes", "winreg")
+PROCESS_TIMEOUT = 60
+
 
 def test_windows_modules_do_not_eagerly_import_native_modules() -> None:
-    assert "winreg" not in sys.modules
-    assert "ctypes" not in sys.modules
+    """Importing every Windows module must not load a native module.
+
+    A fresh interpreter answers this, and only what the imports add counts: on
+    real Windows the interpreter itself already holds winreg at startup, which
+    a ``sys.modules`` check in the test process would blame on the code.
+    """
+    sections = (SCRIPTS_DIR / "mm" / "sections").glob("windows_*.py")
+    names = [
+        "mm.osprobes.win",
+        *sorted(f"mm.sections.{path.stem}" for path in sections),
+    ]
+    program = (
+        "import sys\n"
+        f"sys.path.insert(0, {str(SCRIPTS_DIR)!r})\n"
+        "before = set(sys.modules)\n"
+        + "".join(f"import {name}\n" for name in names)
+        + f"print(*sorted(set({NATIVE_MODULES!r}) & (set(sys.modules) - before)))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-S", "-c", program],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=PROCESS_TIMEOUT,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.split() == [], result.stdout
 
 
 def test_powershell_probe_uses_fixed_noninteractive_command() -> None:

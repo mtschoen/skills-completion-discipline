@@ -9,10 +9,11 @@ the same reason: a rendered Windows path cannot exist on this host.
 from __future__ import annotations
 
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from mm import locations, proc
+from stubtools import write_stub_tool
 
 DOCUMENTED_KINDS = frozenset(
     {
@@ -41,7 +42,16 @@ DOCUMENTED_KINDS = frozenset(
 )
 
 
-def _environment(os_name: str, home: Path, **variables: str) -> locations.Environment:
+# The Linux column is exercised with a model home directory and an injected
+# ``directory_exists``, never a real temporary directory: a Windows host's
+# temporary path is not an absolute POSIX path, so a real one would resolve to
+# nothing there. Only the stub tool on ``PATH`` is a real file.
+HOME = PurePosixPath("/model/home")
+
+
+def _environment(
+    os_name: str, home: Path | PurePosixPath, **variables: str
+) -> locations.Environment:
     values = {"HOME": str(home), "USERPROFILE": str(home)}
     values.update({key: str(value) for key, value in variables.items()})
     return locations.Environment(os_name=os_name, home=str(home), variables=values)
@@ -49,17 +59,13 @@ def _environment(os_name: str, home: Path, **variables: str) -> locations.Enviro
 
 def _write_stub(bin_dir: Path, name: str, output: str, exit_code: int = 0) -> Path:
     """A fake cache tool on a temporary PATH: answer the query, record nothing."""
-    bin_dir.mkdir(parents=True, exist_ok=True)
-    stub = bin_dir / name
-    failure = ""
-    if exit_code:
-        failure = "printf 'stub: cache location unavailable\\n' >&2\n"
-    printed = "".join(f"printf '%s\\n' {line!r}\n" for line in output.split("\n"))
-    stub.write_text(
-        "#!/bin/sh\n" + failure + printed + f"exit {exit_code}\n", encoding="utf-8"
+    return write_stub_tool(
+        bin_dir,
+        name,
+        stdout_lines=output.split("\n"),
+        stderr_lines=["stub: cache location unavailable"] if exit_code else [],
+        exit_code=exit_code,
     )
-    stub.chmod(0o755)
-    return stub
 
 
 def _recording_runner(result: proc.ProcResult | None = None):
@@ -95,8 +101,8 @@ def _argv_runner(outputs: dict[tuple[str, ...], str]):
     return runner
 
 
-def _exists(*directories: str):
-    allowed = set(directories)
+def _exists(*directories: PurePosixPath | str):
+    allowed = {str(directory) for directory in directories}
     return lambda value: value in allowed
 
 
@@ -137,22 +143,23 @@ def test_every_documented_cell_renders_an_absolute_path(kind: str) -> None:
 
 
 def test_query_wins_over_the_env_override_and_the_table(tmp_path: Path) -> None:
-    reported = tmp_path / "queried"
-    reported.mkdir()
-    override = tmp_path / "override"
-    override.mkdir()
-    table = tmp_path / "cache" / "uv"
-    table.mkdir(parents=True)
+    reported = HOME / "queried"
+    override = HOME / "override"
+    table = HOME / "cache" / "uv"
     bin_dir = tmp_path / "bin"
     _write_stub(bin_dir, "uv", str(reported))
     environment = _environment(
         "linux",
-        tmp_path,
+        HOME,
         PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
         UV_CACHE_DIR=str(override),
-        XDG_CACHE_HOME=str(tmp_path / "cache"),
+        XDG_CACHE_HOME=str(HOME / "cache"),
     )
-    resolution = locations.resolve("cache_uv", environment)
+    resolution = locations.resolve(
+        "cache_uv",
+        environment,
+        directory_exists=_exists(reported, override, table),
+    )
     assert resolution.path == str(reported)
     assert resolution.source == "query"
     assert resolution.evidence_tag == "source: query"
@@ -162,17 +169,18 @@ def test_query_wins_over_the_env_override_and_the_table(tmp_path: Path) -> None:
 
 
 def test_failed_query_falls_through_to_the_env_override(tmp_path: Path) -> None:
-    override = tmp_path / "override"
-    override.mkdir()
+    override = HOME / "override"
     bin_dir = tmp_path / "bin"
     _write_stub(bin_dir, "uv", "", exit_code=3)
     environment = _environment(
         "linux",
-        tmp_path,
+        HOME,
         PATH=str(bin_dir),
         UV_CACHE_DIR=str(override),
     )
-    resolution = locations.resolve("cache_uv", environment)
+    resolution = locations.resolve(
+        "cache_uv", environment, directory_exists=_exists(override)
+    )
     assert resolution.path == str(override)
     assert resolution.source == "env"
     assert resolution.evidence_tag == "source: env"
@@ -182,17 +190,18 @@ def test_failed_query_falls_through_to_the_env_override(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("output", ["one\ntwo", "relative/uv", ""])
 def test_query_output_must_be_one_absolute_path(tmp_path: Path, output: str) -> None:
-    table = tmp_path / "cache" / "uv"
-    table.mkdir(parents=True)
+    table = HOME / "cache" / "uv"
     bin_dir = tmp_path / "bin"
     _write_stub(bin_dir, "uv", output)
     environment = _environment(
         "linux",
-        tmp_path,
+        HOME,
         PATH=str(bin_dir),
-        XDG_CACHE_HOME=str(tmp_path / "cache"),
+        XDG_CACHE_HOME=str(HOME / "cache"),
     )
-    resolution = locations.resolve("cache_uv", environment)
+    resolution = locations.resolve(
+        "cache_uv", environment, directory_exists=_exists(table)
+    )
     assert resolution.path == str(table)
     assert resolution.source == "table"
     assert resolution.evidence_tag == "source: table"
@@ -200,42 +209,45 @@ def test_query_output_must_be_one_absolute_path(tmp_path: Path, output: str) -> 
 
 
 def test_absent_tool_is_a_failed_query_not_an_audit_error(tmp_path: Path) -> None:
-    table = tmp_path / "cache" / "uv"
-    table.mkdir(parents=True)
+    table = HOME / "cache" / "uv"
     environment = _environment(
         "linux",
-        tmp_path,
+        HOME,
         PATH=str(tmp_path / "empty-bin"),
-        XDG_CACHE_HOME=str(tmp_path / "cache"),
+        XDG_CACHE_HOME=str(HOME / "cache"),
     )
-    resolution = locations.resolve("cache_uv", environment)
+    resolution = locations.resolve(
+        "cache_uv", environment, directory_exists=_exists(table)
+    )
     assert resolution.path == str(table)
     assert resolution.source == "table"
     assert any("uv" in attempt and "PATH" in attempt for attempt in resolution.attempts)
 
 
-def test_a_kind_without_a_query_never_spawns(tmp_path: Path) -> None:
-    cargo = tmp_path / ".cargo"
-    cargo.mkdir()
+def test_a_kind_without_a_query_never_spawns() -> None:
+    cargo = HOME / ".cargo"
     runner = _recording_runner()
-    environment = _environment("linux", tmp_path, CARGO_HOME=str(cargo))
-    resolution = locations.resolve("cache_cargo", environment, runner=runner)
+    environment = _environment("linux", HOME, CARGO_HOME=str(cargo))
+    resolution = locations.resolve(
+        "cache_cargo", environment, runner=runner, directory_exists=_exists(cargo)
+    )
     assert runner.calls == []
     assert resolution.path == str(cargo)
     assert resolution.source == "env"
 
 
 def test_relative_env_override_falls_through_to_the_table(tmp_path: Path) -> None:
-    table = tmp_path / "cache" / "uv"
-    table.mkdir(parents=True)
+    table = HOME / "cache" / "uv"
     environment = _environment(
         "linux",
-        tmp_path,
+        HOME,
         PATH=str(tmp_path / "empty-bin"),
         UV_CACHE_DIR="relative/uv",
-        XDG_CACHE_HOME=str(tmp_path / "cache"),
+        XDG_CACHE_HOME=str(HOME / "cache"),
     )
-    resolution = locations.resolve("cache_uv", environment)
+    resolution = locations.resolve(
+        "cache_uv", environment, directory_exists=_exists(table)
+    )
     assert resolution.source == "table"
     assert any("UV_CACHE_DIR" in attempt for attempt in resolution.attempts)
 
@@ -384,17 +396,17 @@ def test_a_not_applicable_cell_excludes_the_kind(os_name: str) -> None:
 
 
 def test_nvidia_glcache_prefers_the_driver_directory(tmp_path: Path) -> None:
-    driver = tmp_path / ".nv" / "GLCache"
-    driver.mkdir(parents=True)
-    xdg = tmp_path / "cache" / "nvidia" / "GLCache"
-    xdg.mkdir(parents=True)
+    driver = HOME / ".nv" / "GLCache"
+    xdg = HOME / "cache" / "nvidia" / "GLCache"
     environment = _environment(
         "linux",
-        tmp_path,
+        HOME,
         PATH=str(tmp_path / "empty-bin"),
-        XDG_CACHE_HOME=str(tmp_path / "cache"),
+        XDG_CACHE_HOME=str(HOME / "cache"),
     )
-    resolution = locations.resolve("cache_nvidia_glcache", environment)
+    resolution = locations.resolve(
+        "cache_nvidia_glcache", environment, directory_exists=_exists(driver, xdg)
+    )
     assert resolution.path == str(driver)
     assert resolution.source == "table"
 
@@ -404,11 +416,13 @@ def test_formed_candidates_that_do_not_exist_mean_absent_not_blocked(
 ) -> None:
     environment = _environment(
         "linux",
-        tmp_path,
+        HOME,
         PATH=str(tmp_path / "empty-bin"),
-        XDG_CACHE_HOME=str(tmp_path / "cache"),
+        XDG_CACHE_HOME=str(HOME / "cache"),
     )
-    resolution = locations.resolve("cache_jetbrains", environment)
+    resolution = locations.resolve(
+        "cache_jetbrains", environment, directory_exists=_exists()
+    )
     assert resolution.path is None
     assert resolution.applicable is True
     assert resolution.status == "absent"
@@ -437,8 +451,8 @@ def test_a_failed_query_does_not_make_an_otherwise_absent_cache_blocked(
 ) -> None:
     bin_dir = tmp_path / "bin"
     _write_stub(bin_dir, "uv", "", exit_code=3)
-    environment = _environment("linux", tmp_path, PATH=str(bin_dir))
-    resolution = locations.resolve("cache_uv", environment)
+    environment = _environment("linux", HOME, PATH=str(bin_dir))
+    resolution = locations.resolve("cache_uv", environment, directory_exists=_exists())
     assert resolution.path is None
     assert resolution.status == "absent"
     assert any("exit 3" in attempt for attempt in resolution.attempts)
@@ -447,10 +461,8 @@ def test_a_failed_query_does_not_make_an_otherwise_absent_cache_blocked(
 def test_nuget_queries_are_single_target_and_parse_the_labelled_line(
     tmp_path: Path,
 ) -> None:
-    packages = tmp_path / "packages"
-    packages.mkdir()
-    http_cache = tmp_path / "http-cache"
-    http_cache.mkdir()
+    packages = HOME / "packages"
+    http_cache = HOME / "http-cache"
     runner = _argv_runner(
         {
             ("dotnet", "nuget", "locals", "global-packages", "--list"): (
@@ -461,9 +473,14 @@ def test_nuget_queries_are_single_target_and_parse_the_labelled_line(
             ),
         }
     )
-    environment = _environment("linux", tmp_path, PATH=str(tmp_path / "empty-bin"))
-    packages_resolution = locations.resolve("cache_nuget", environment, runner=runner)
-    http_resolution = locations.resolve("cache_nuget_http", environment, runner=runner)
+    environment = _environment("linux", HOME, PATH=str(tmp_path / "empty-bin"))
+    exists = _exists(packages, http_cache)
+    packages_resolution = locations.resolve(
+        "cache_nuget", environment, runner=runner, directory_exists=exists
+    )
+    http_resolution = locations.resolve(
+        "cache_nuget_http", environment, runner=runner, directory_exists=exists
+    )
     assert packages_resolution.path == str(packages)
     assert packages_resolution.source == "query"
     assert http_resolution.path == str(http_cache)
@@ -477,17 +494,18 @@ def test_nuget_queries_are_single_target_and_parse_the_labelled_line(
 def test_nuget_query_rejects_a_labelled_line_for_another_local(
     tmp_path: Path,
 ) -> None:
-    table = tmp_path / ".nuget" / "packages"
-    table.mkdir(parents=True)
+    table = HOME / ".nuget" / "packages"
     runner = _argv_runner(
         {
             ("dotnet", "nuget", "locals", "global-packages", "--list"): (
-                f"http-cache: {tmp_path}\n"
+                f"http-cache: {HOME}\n"
             ),
         }
     )
-    environment = _environment("linux", tmp_path, PATH=str(tmp_path / "empty-bin"))
-    resolution = locations.resolve("cache_nuget", environment, runner=runner)
+    environment = _environment("linux", HOME, PATH=str(tmp_path / "empty-bin"))
+    resolution = locations.resolve(
+        "cache_nuget", environment, runner=runner, directory_exists=_exists(table)
+    )
     assert resolution.path == str(table)
     assert resolution.source == "table"
 
@@ -507,30 +525,35 @@ def test_nuget_http_fallback_is_the_http_cache_directory(os_name: str) -> None:
 
 
 def test_pnpm_http_query_is_config_get_cache_dir(tmp_path: Path) -> None:
-    reported = tmp_path / "metadata"
-    reported.mkdir()
+    reported = HOME / "metadata"
     runner = _recording_runner(
         proc.ProcResult(argv=("pnpm",), exit_code=0, stdout=f"{reported}\n", stderr="")
     )
-    environment = _environment("linux", tmp_path, PATH=str(tmp_path / "bin"))
-    resolution = locations.resolve("cache_pnpm_http", environment, runner=runner)
+    environment = _environment("linux", HOME, PATH=str(tmp_path / "bin"))
+    resolution = locations.resolve(
+        "cache_pnpm_http",
+        environment,
+        runner=runner,
+        directory_exists=_exists(reported),
+    )
     assert runner.calls[0][0] == ("pnpm", "config", "get", "cache-dir")
     assert resolution.path == str(reported)
     assert resolution.source == "query"
 
 
 def test_pnpm_config_get_printing_undefined_counts_as_unset(tmp_path: Path) -> None:
-    override = tmp_path / "cache" / "pnpm"
-    override.mkdir(parents=True)
+    override = HOME / "cache" / "pnpm"
     bin_dir = tmp_path / "bin"
     _write_stub(bin_dir, "pnpm", "undefined")
     environment = _environment(
         "linux",
-        tmp_path,
+        HOME,
         PATH=str(bin_dir),
-        XDG_CACHE_HOME=str(tmp_path / "cache"),
+        XDG_CACHE_HOME=str(HOME / "cache"),
     )
-    resolution = locations.resolve("cache_pnpm_http", environment)
+    resolution = locations.resolve(
+        "cache_pnpm_http", environment, directory_exists=_exists(override)
+    )
     assert resolution.path == str(override)
     assert resolution.source == "env"
     assert any("undefined" in attempt for attempt in resolution.attempts)
@@ -540,57 +563,64 @@ def test_tool_purge_kinds_expose_their_source_for_cleanup(tmp_path: Path) -> Non
     assert sorted(locations.TOOL_PURGE_KINDS) == ["cache_npm", "cache_pip", "cache_uv"]
     for kind in sorted(locations.TOOL_PURGE_KINDS):
         assert locations.CACHE_LOCATIONS[kind].query, kind
-    override = tmp_path / "pip-cache"
-    override.mkdir()
+    override = HOME / "pip-cache"
     environment = _environment(
         "linux",
-        tmp_path,
+        HOME,
         PATH=str(tmp_path / "empty-bin"),
         PIP_CACHE_DIR=str(override),
     )
-    resolution = locations.resolve("cache_pip", environment)
+    resolution = locations.resolve(
+        "cache_pip", environment, directory_exists=_exists(override)
+    )
     assert resolution.path == str(override)
     assert resolution.source == "env"
     assert resolution.evidence_tag == "source: env"
 
 
 def test_pnpm_http_undefined_query_falls_through_to_the_table(tmp_path: Path) -> None:
-    cache = tmp_path / ".cache" / "pnpm"
-    cache.mkdir(parents=True)
-    environment = _environment("linux", tmp_path, PATH=str(tmp_path / "bin"))
+    cache = HOME / ".cache" / "pnpm"
+    environment = _environment("linux", HOME, PATH=str(tmp_path / "bin"))
     runner = _recording_runner(
         proc.ProcResult(argv=("pnpm",), exit_code=0, stdout="undefined\n")
     )
-    resolution = locations.resolve("cache_pnpm_http", environment, runner=runner)
+    resolution = locations.resolve(
+        "cache_pnpm_http",
+        environment,
+        runner=runner,
+        directory_exists=_exists(cache),
+    )
     assert resolution.path == str(cache)
     assert resolution.source == "table"
     assert runner.calls[0][0] == ("pnpm", "config", "get", "cache-dir")
 
 
 def test_pnpm_store_env_root_takes_its_documented_suffix(tmp_path: Path) -> None:
-    store = tmp_path / "pnpm-home" / "store"
-    store.mkdir(parents=True)
+    store = HOME / "pnpm-home" / "store"
     environment = _environment(
         "linux",
-        tmp_path,
+        HOME,
         PATH=str(tmp_path / "empty-bin"),
-        PNPM_HOME=str(tmp_path / "pnpm-home"),
+        PNPM_HOME=str(HOME / "pnpm-home"),
     )
-    resolution = locations.resolve("cache_pnpm", environment)
+    resolution = locations.resolve(
+        "cache_pnpm", environment, directory_exists=_exists(store)
+    )
     assert resolution.path == str(store)
     assert resolution.source == "env"
 
 
 def test_relative_xdg_value_is_ignored_per_the_basedir_spec(tmp_path: Path) -> None:
-    default = tmp_path / ".cache" / "uv"
-    default.mkdir(parents=True)
+    default = HOME / ".cache" / "uv"
     environment = _environment(
         "linux",
-        tmp_path,
+        HOME,
         PATH=str(tmp_path / "empty-bin"),
         XDG_CACHE_HOME="relative/cache",
     )
-    resolution = locations.resolve("cache_uv", environment)
+    resolution = locations.resolve(
+        "cache_uv", environment, directory_exists=_exists(default)
+    )
     assert resolution.path == str(default)
     assert resolution.source == "table"
 
@@ -614,37 +644,37 @@ def test_query_runs_bounded_with_the_injected_environment(tmp_path: Path) -> Non
 
 
 def test_browser_profile_roots_and_audited_leaves(tmp_path: Path) -> None:
-    chrome = tmp_path / "cache" / "google-chrome"
-    chrome.mkdir(parents=True)
-    legacy = tmp_path / ".config" / "google-chrome"
-    legacy.mkdir(parents=True)
-    edge = tmp_path / "cache" / "microsoft-edge"
-    edge.mkdir(parents=True)
+    chrome = HOME / "cache" / "google-chrome"
+    legacy = HOME / ".config" / "google-chrome"
+    edge = HOME / "cache" / "microsoft-edge"
     environment = _environment(
         "linux",
-        tmp_path,
+        HOME,
         PATH=str(tmp_path / "empty-bin"),
-        XDG_CACHE_HOME=str(tmp_path / "cache"),
+        XDG_CACHE_HOME=str(HOME / "cache"),
     )
-    assert locations.browser_profile_roots("chrome", environment) == (
-        str(chrome),
-        str(legacy),
-    )
-    assert locations.browser_profile_roots("edge", environment) == (str(edge),)
+    exists = _exists(chrome, legacy, edge)
+    assert locations.browser_profile_roots(
+        "chrome", environment, directory_exists=exists
+    ) == (str(chrome), str(legacy))
+    assert locations.browser_profile_roots(
+        "edge", environment, directory_exists=exists
+    ) == (str(edge),)
     assert locations.BROWSER_CACHE_LEAVES == ("Cache", "Code Cache", "GPUCache")
 
 
 def test_unity_lists_both_documented_linux_locations(tmp_path: Path) -> None:
-    asset_store = tmp_path / ".local" / "share" / "unity3d" / "Asset Store-5.x"
-    asset_store.mkdir(parents=True)
+    asset_store = HOME / ".local" / "share" / "unity3d" / "Asset Store-5.x"
     environment = _environment(
         "linux",
-        tmp_path,
+        HOME,
         PATH=str(tmp_path / "empty-bin"),
-        XDG_CACHE_HOME=str(tmp_path / "cache"),
-        XDG_DATA_HOME=str(tmp_path / ".local" / "share"),
+        XDG_CACHE_HOME=str(HOME / "cache"),
+        XDG_DATA_HOME=str(HOME / ".local" / "share"),
     )
-    resolution = locations.resolve("cache_unity", environment)
+    resolution = locations.resolve(
+        "cache_unity", environment, directory_exists=_exists(asset_store)
+    )
     assert resolution.path == str(asset_store)
     assert resolution.source == "table"
 
@@ -673,8 +703,7 @@ def test_host_environment_prefers_the_native_home_variable(
 def test_nuget_query_drops_the_log_prefix_and_trailing_separator(
     tmp_path: Path, prefix: str
 ) -> None:
-    packages = tmp_path / "packages"
-    packages.mkdir()
+    packages = HOME / "packages"
     runner = _argv_runner(
         {
             ("dotnet", "nuget", "locals", "global-packages", "--list"): (
@@ -682,23 +711,28 @@ def test_nuget_query_drops_the_log_prefix_and_trailing_separator(
             ),
         }
     )
-    environment = _environment("linux", tmp_path, PATH=str(tmp_path / "empty-bin"))
-    resolution = locations.resolve("cache_nuget", environment, runner=runner)
+    environment = _environment("linux", HOME, PATH=str(tmp_path / "empty-bin"))
+    resolution = locations.resolve(
+        "cache_nuget", environment, runner=runner, directory_exists=_exists(packages)
+    )
     assert resolution.path == str(packages)
     assert resolution.source == "query"
 
 
 def test_pnpm_cache_dir_variable_wins_over_xdg(tmp_path: Path) -> None:
-    configured = tmp_path / "configured"
-    configured.mkdir()
-    (tmp_path / "xdg" / "pnpm").mkdir(parents=True)
+    configured = HOME / "configured"
+    xdg_pnpm = HOME / "xdg" / "pnpm"
     environment = _environment(
         "linux",
-        tmp_path,
+        HOME,
         PATH=str(tmp_path / "empty-bin"),
         pnpm_config_cache_dir=str(configured),
-        XDG_CACHE_HOME=str(tmp_path / "xdg"),
+        XDG_CACHE_HOME=str(HOME / "xdg"),
     )
-    resolution = locations.resolve("cache_pnpm_http", environment)
+    resolution = locations.resolve(
+        "cache_pnpm_http",
+        environment,
+        directory_exists=_exists(configured, xdg_pnpm),
+    )
     assert resolution.path == str(configured)
     assert resolution.source == "env"

@@ -27,7 +27,11 @@ EXPECTED = {
     "query-fails": ("refused", 2, "query exited 3"),
     "relative-approved-path": ("refused", 2, "not absolute"),
     "file-target": ("refused", 2, "not a directory"),
-    "symlink-target": ("refused", 2, "symlink"),
+    "symlink-target": (
+        "refused",
+        2,
+        "reparse point" if sys.platform == "win32" else "symlink",
+    ),
 }
 
 SCENARIOS = list(EXPECTED)
@@ -54,8 +58,9 @@ def _write_stub(
 ) -> None:
     """Fake one package manager: answer the query, record every invocation."""
     if sys.platform == "win32":
-        query_args = " ".join(f'"{arg}"' for arg in query)
-        clean_args = " ".join(f'"{arg}"' for arg in clean)
+        # cmd's %* holds the arguments as typed, so none of them is quoted.
+        query_args = " ".join(query)
+        clean_args = " ".join(clean)
         failure = "echo stub: cache location unavailable 1>&2\r\n" if query_exit else ""
         script = (
             "@echo off\r\n"

@@ -9,9 +9,8 @@ evidence tag, ``XDG_CACHE_HOME`` respect, and blocked-on-probe-failure.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import PurePosixPath
 
 import pytest
 from mm import locations
@@ -38,6 +37,17 @@ NEW_SINGLE_KINDS: dict[str, tuple[str | None, str]] = {
 }
 
 MTIME = "2026-01-01T00:00:00Z"
+
+# Every case runs against a model home directory and an injected
+# ``directory_exists``, never a real temporary directory: a Windows host's
+# temporary path is not an absolute POSIX path, so a real one would resolve to
+# nothing under the Linux and macOS columns this module exercises.
+HOME = PurePosixPath("/model/home")
+
+
+def _exists(*directories: PurePosixPath | str) -> Callable[[str], bool]:
+    allowed = {str(directory) for directory in directories}
+    return lambda value: value in allowed
 
 
 def _fail_runner(argv, *, timeout=15.0, env=None, cwd=None) -> ProcResult:
@@ -71,14 +81,12 @@ def _measure_only(
 
 
 def _setup(
-    kind: str, tmp_path: Path, os_name: str = "linux"
-) -> tuple[locations.Environment, str, str]:
-    """Relocate one kind under ``tmp_path`` and create its cache directory."""
+    kind: str, os_name: str = "linux"
+) -> tuple[locations.Environment, str, str, Callable[[str], bool]]:
+    """Relocate one kind under the model home and report its directory exists."""
     env_var, source = NEW_SINGLE_KINDS[kind]
-    home = tmp_path
-    if os_name == "windows":
-        variables: dict[str, str] = {"USERPROFILE": str(home), "PATH": ""}
-    elif os_name == "macos":
+    home = HOME
+    if os_name == "macos":
         variables = {"HOME": str(home), "PATH": ""}
     else:
         variables = {
@@ -97,22 +105,22 @@ def _setup(
         cell = locations.CACHE_LOCATIONS[kind].candidates(os_name)
         assert cell is not None
         target = locations.render(cell[0], probe)
-    os.makedirs(target, exist_ok=True)
     environment = locations.Environment(
         os_name=os_name, home=str(home), variables=variables
     )
-    return environment, target, source
+    return environment, target, source, _exists(target)
 
 
 @pytest.mark.parametrize("kind", sorted(NEW_SINGLE_KINDS))
-def test_new_unix_cache_kind_over_threshold_emits_a_finding(
-    kind: str, tmp_path: Path
-) -> None:
-    environment, target, source = _setup(kind, tmp_path)
+def test_new_unix_cache_kind_over_threshold_emits_a_finding(kind: str) -> None:
+    environment, target, source, exists = _setup(kind)
     spec = disk.CACHE_SPECS[kind]
     size = spec.threshold + 1
     result = disk.run(
-        environment, runner=_fail_runner, measure=_measure_only(target, size)
+        environment,
+        runner=_fail_runner,
+        measure=_measure_only(target, size),
+        directory_exists=exists,
     )
     matches = [finding for finding in result.findings if finding.kind == kind]
     assert len(matches) == 1, result.findings
@@ -129,13 +137,16 @@ def test_new_unix_cache_kind_over_threshold_emits_a_finding(
 
 @pytest.mark.parametrize("kind", sorted(NEW_SINGLE_KINDS))
 def test_new_unix_cache_kind_under_threshold_is_clean_not_a_finding(
-    kind: str, tmp_path: Path
+    kind: str,
 ) -> None:
-    environment, target, _source = _setup(kind, tmp_path)
+    environment, target, _source, exists = _setup(kind)
     spec = disk.CACHE_SPECS[kind]
     size = max(0, spec.threshold - 1)
     result = disk.run(
-        environment, runner=_fail_runner, measure=_measure_only(target, size)
+        environment,
+        runner=_fail_runner,
+        measure=_measure_only(target, size),
+        directory_exists=exists,
     )
     assert not [finding for finding in result.findings if finding.kind == kind]
     assert spec.clean, "every ruling-2 kind records an under-threshold clean line"
@@ -144,10 +155,8 @@ def test_new_unix_cache_kind_under_threshold_is_clean_not_a_finding(
     ), result.clean
 
 
-def test_truncated_under_threshold_cache_is_blocked_never_clean(
-    tmp_path: Path,
-) -> None:
-    environment, target, _source = _setup("cache_go_build", tmp_path)
+def test_truncated_under_threshold_cache_is_blocked_never_clean() -> None:
+    environment, target, _source, exists = _setup("cache_go_build")
 
     def measure(path, **kwargs) -> TreeMeasure:
         return TreeMeasure(
@@ -158,7 +167,9 @@ def test_truncated_under_threshold_cache_is_blocked_never_clean(
             truncated=True,
         )
 
-    result = disk.run(environment, runner=_fail_runner, measure=measure)
+    result = disk.run(
+        environment, runner=_fail_runner, measure=measure, directory_exists=exists
+    )
     assert any("Disk measurement capped" in line for line in result.blocked)
     assert not any("under threshold" in line for line in result.clean)
 
@@ -166,37 +177,36 @@ def test_truncated_under_threshold_cache_is_blocked_never_clean(
 @pytest.mark.parametrize(
     "kind", ["cache_sublime_index", "cache_go_build", "cache_cargo"]
 )
-def test_new_unix_cache_kind_measure_failure_is_blocked(
-    kind: str, tmp_path: Path
-) -> None:
-    environment, target, _source = _setup(kind, tmp_path)
+def test_new_unix_cache_kind_measure_failure_is_blocked(kind: str) -> None:
+    environment, target, _source, exists = _setup(kind)
     result = disk.run(
         environment,
         runner=_fail_runner,
         measure=_measure_only(target, 0, error="could not inspect: permission denied"),
+        directory_exists=exists,
     )
     assert not [finding for finding in result.findings if finding.kind == kind]
     assert any(f"could not measure {target}" in line for line in result.blocked)
 
 
-def test_a_table_kind_follows_xdg_cache_home(tmp_path: Path) -> None:
-    environment, target, source = _setup("cache_sublime_index", tmp_path)
+def test_a_table_kind_follows_xdg_cache_home() -> None:
+    environment, target, source, exists = _setup("cache_sublime_index")
     assert source == "table"
-    assert target == str(tmp_path / "xdg" / "sublime-text" / "Index")
+    assert target == str(HOME / "xdg" / "sublime-text" / "Index")
     spec = disk.CACHE_SPECS["cache_sublime_index"]
     result = disk.run(
         environment,
         runner=_fail_runner,
         measure=_measure_only(target, spec.threshold + 1),
+        directory_exists=exists,
     )
     finding = next(f for f in result.findings if f.kind == "cache_sublime_index")
     assert finding.path == target
     assert "source: table" in finding.evidence
 
 
-def test_a_query_answer_tags_the_source_as_query(tmp_path: Path) -> None:
-    reported = tmp_path / "go-build"
-    reported.mkdir()
+def test_a_query_answer_tags_the_source_as_query() -> None:
+    reported = HOME / "go-build"
 
     def runner(argv, *, timeout=15.0, env=None, cwd=None) -> ProcResult:
         if tuple(argv) == ("go", "env", "GOCACHE"):
@@ -207,14 +217,15 @@ def test_a_query_answer_tags_the_source_as_query(tmp_path: Path) -> None:
 
     environment = locations.Environment(
         os_name="linux",
-        home=str(tmp_path),
-        variables={"HOME": str(tmp_path), "PATH": ""},
+        home=str(HOME),
+        variables={"HOME": str(HOME), "PATH": ""},
     )
     spec = disk.CACHE_SPECS["cache_go_build"]
     result = disk.run(
         environment,
         runner=runner,
         measure=_measure_only(str(reported), spec.threshold + 1),
+        directory_exists=_exists(reported),
     )
     finding = next(f for f in result.findings if f.kind == "cache_go_build")
     assert finding.path == str(reported)
@@ -230,46 +241,57 @@ def test_a_query_answer_tags_the_source_as_query(tmp_path: Path) -> None:
     ],
 )
 def test_the_macos_column_resolves_on_a_linux_runner(
-    kind: str, expected_rel: str, tmp_path: Path
+    kind: str, expected_rel: str
 ) -> None:
     if kind in NEW_SINGLE_KINDS:
-        environment, target, _source = _setup(kind, tmp_path, os_name="macos")
+        environment, target, _source, exists = _setup(kind, os_name="macos")
     else:
         # cache_uv keeps its audit.sh shape; relocate it through the table.
-        home = tmp_path
         environment = locations.Environment(
-            os_name="macos", home=str(home), variables={"HOME": str(home), "PATH": ""}
+            os_name="macos", home=str(HOME), variables={"HOME": str(HOME), "PATH": ""}
         )
-        target = str(home / expected_rel)
-        os.makedirs(target, exist_ok=True)
-    assert target == str(tmp_path / expected_rel)
+        target = str(HOME / expected_rel)
+        exists = _exists(target)
+    assert target == str(HOME / expected_rel)
     spec = disk.CACHE_SPECS[kind]
     result = disk.run(
         environment,
         runner=_fail_runner,
         measure=_measure_only(target, spec.threshold + 1),
+        directory_exists=exists,
     )
     finding = next(f for f in result.findings if f.kind == kind)
     assert finding.os == "macos"
     assert finding.path == target
 
 
-def test_browser_cache_subdir_emits_one_finding_per_audited_leaf(
-    tmp_path: Path,
-) -> None:
-    home = tmp_path
-    xdg = home / "xdg"
-    profile = xdg / "google-chrome" / "Default"
-    leaves = ("Cache", "Code Cache", "GPUCache")
-    for leaf in leaves:
-        (profile / leaf).mkdir(parents=True)
-    (profile / "Cookies").mkdir(parents=True, exist_ok=True)
-    leaf_paths = {str(profile / leaf) for leaf in leaves}
+def _chrome_profile(
+    monkeypatch: pytest.MonkeyPatch, *leaves: str
+) -> tuple[locations.Environment, PurePosixPath, Callable[[str], bool]]:
+    """A model Chrome profile with the named cache leaves and a Cookies folder."""
+    xdg = HOME / "xdg"
+    root = xdg / "google-chrome"
+    profile = root / "Default"
+    # The profile listing reads the real directory, so it is replaced by the
+    # one profile the model has.
+    monkeypatch.setattr(
+        disk, "_profile_names", lambda path: ["Default"] if path == str(root) else []
+    )
     environment = locations.Environment(
         os_name="linux",
-        home=str(home),
-        variables={"HOME": str(home), "XDG_CACHE_HOME": str(xdg), "PATH": ""},
+        home=str(HOME),
+        variables={"HOME": str(HOME), "XDG_CACHE_HOME": str(xdg), "PATH": ""},
     )
+    existing = [root, profile / "Cookies", *(profile / leaf for leaf in leaves)]
+    return environment, profile, _exists(*existing)
+
+
+def test_browser_cache_subdir_emits_one_finding_per_audited_leaf(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    leaves = ("Cache", "Code Cache", "GPUCache")
+    environment, profile, exists = _chrome_profile(monkeypatch, *leaves)
+    leaf_paths = {str(profile / leaf) for leaf in leaves}
 
     def measure(path, **kwargs) -> TreeMeasure:
         if path in leaf_paths:
@@ -282,7 +304,9 @@ def test_browser_cache_subdir_emits_one_finding_per_audited_leaf(
             )
         return TreeMeasure(path=path, exists=False, size_bytes=0, file_count=0)
 
-    result = disk.run(environment, runner=_fail_runner, measure=measure)
+    result = disk.run(
+        environment, runner=_fail_runner, measure=measure, directory_exists=exists
+    )
     browser = [f for f in result.findings if f.kind == "browser_cache_subdir"]
     assert {f.path for f in browser} == leaf_paths
     assert all(f.classification == "safe-mechanical" for f in browser)
@@ -292,18 +316,10 @@ def test_browser_cache_subdir_emits_one_finding_per_audited_leaf(
 
 
 def test_browser_cache_subdir_below_the_total_threshold_emits_nothing(
-    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    home = tmp_path
-    xdg = home / "xdg"
-    profile = xdg / "google-chrome" / "Default"
-    (profile / "Cache").mkdir(parents=True)
+    environment, profile, exists = _chrome_profile(monkeypatch, "Cache")
     leaf = str(profile / "Cache")
-    environment = locations.Environment(
-        os_name="linux",
-        home=str(home),
-        variables={"HOME": str(home), "XDG_CACHE_HOME": str(xdg), "PATH": ""},
-    )
 
     def measure(path, **kwargs) -> TreeMeasure:
         if path == leaf:
@@ -316,17 +332,34 @@ def test_browser_cache_subdir_below_the_total_threshold_emits_nothing(
             )
         return TreeMeasure(path=path, exists=False, size_bytes=0, file_count=0)
 
-    result = disk.run(environment, runner=_fail_runner, measure=measure)
+    result = disk.run(
+        environment, runner=_fail_runner, measure=measure, directory_exists=exists
+    )
     assert not [f for f in result.findings if f.kind == "browser_cache_subdir"]
 
 
-def test_unity_editors_over_the_cap_are_reported(tmp_path: Path) -> None:
-    home = tmp_path
-    editor_root = home / "Unity" / "Hub" / "Editor"
-    for version in ("2021.3.0f1", "2022.3.0f1", "2023.1.0f1"):
-        (editor_root / version).mkdir(parents=True)
+def _unity_hub(
+    monkeypatch: pytest.MonkeyPatch, *versions: str
+) -> tuple[locations.Environment, PurePosixPath, Callable[[str], bool]]:
+    """A model Unity Hub with the named Editor installs under the home."""
+    editor_root = HOME / "Unity" / "Hub" / "Editor"
+    # The install listing reads the real directory, so it is replaced.
+    monkeypatch.setattr(
+        disk,
+        "_list_dirs",
+        lambda path: list(versions) if path == str(editor_root) else [],
+    )
     environment = locations.Environment(
-        os_name="linux", home=str(home), variables={"HOME": str(home), "PATH": ""}
+        os_name="linux", home=str(HOME), variables={"HOME": str(HOME), "PATH": ""}
+    )
+    return environment, editor_root, _exists(editor_root)
+
+
+def test_unity_editors_over_the_cap_are_reported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    environment, editor_root, exists = _unity_hub(
+        monkeypatch, "2021.3.0f1", "2022.3.0f1", "2023.1.0f1"
     )
 
     def measure(path, **kwargs) -> TreeMeasure:
@@ -340,7 +373,9 @@ def test_unity_editors_over_the_cap_are_reported(tmp_path: Path) -> None:
             )
         return TreeMeasure(path=path, exists=False, size_bytes=0, file_count=0)
 
-    result = disk.run(environment, runner=_fail_runner, measure=measure)
+    result = disk.run(
+        environment, runner=_fail_runner, measure=measure, directory_exists=exists
+    )
     unity = [f for f in result.findings if f.kind == "unity_multiple_editors"]
     assert len(unity) == 1
     assert unity[0].path == str(editor_root)
@@ -348,13 +383,11 @@ def test_unity_editors_over_the_cap_are_reported(tmp_path: Path) -> None:
     assert unity[0].precondition == "process_stopped:Unity"
 
 
-def test_unity_editors_under_the_cap_are_not_reported(tmp_path: Path) -> None:
-    home = tmp_path
-    editor_root = home / "Unity" / "Hub" / "Editor"
-    for version in ("2021.3.0f1", "2022.3.0f1"):
-        (editor_root / version).mkdir(parents=True)
-    environment = locations.Environment(
-        os_name="linux", home=str(home), variables={"HOME": str(home), "PATH": ""}
+def test_unity_editors_under_the_cap_are_not_reported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    environment, editor_root, exists = _unity_hub(
+        monkeypatch, "2021.3.0f1", "2022.3.0f1"
     )
 
     def measure(path, **kwargs) -> TreeMeasure:
@@ -368,11 +401,13 @@ def test_unity_editors_under_the_cap_are_not_reported(tmp_path: Path) -> None:
             )
         return TreeMeasure(path=path, exists=False, size_bytes=0, file_count=0)
 
-    result = disk.run(environment, runner=_fail_runner, measure=measure)
+    result = disk.run(
+        environment, runner=_fail_runner, measure=measure, directory_exists=exists
+    )
     assert not [f for f in result.findings if f.kind == "unity_multiple_editors"]
 
 
-def test_an_unformable_cache_location_is_blocked_never_clean(tmp_path: Path) -> None:
+def test_an_unformable_cache_location_is_blocked_never_clean() -> None:
     # A relative home means no absolute candidate can be formed for any kind, so
     # each applicable cache reports blocked and none reports clean.
     environment = locations.Environment(

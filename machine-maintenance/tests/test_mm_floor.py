@@ -202,10 +202,15 @@ def test_audit_publishes_report_and_raw_for_the_selected_sections(
     assert (out_dir / "raw" / "env.json").is_file()
     assert not (out_dir / "raw" / "os.json").exists()
     blocked = report.split("## Blocked or skipped", 1)[1]
-    # A probe that cannot run with an empty PATH reports blocked, never clean,
-    # and the unimplemented checks stay blocked stubs.
-    assert "[harness] Unix hook validation is not implemented" in blocked
-    assert "git config --global --get-all safe.directory unavailable" in blocked
+    # A probe that cannot run with an empty PATH reports blocked, never clean.
+    # The Unix sections also keep their unimplemented checks as blocked stubs;
+    # the Windows sections name the missing tool instead.
+    if sys.platform == "win32":
+        assert "[harness] npm outdated -g --json could not be evaluated" in blocked
+        assert "[env] git config --global --get-all safe.directory failed" in blocked
+    else:
+        assert "[harness] Unix hook validation is not implemented" in blocked
+        assert "git config --global --get-all safe.directory unavailable" in blocked
     assert "[os] SMART health" not in blocked
 
 
@@ -255,6 +260,14 @@ def test_cleanup_supports_windows_dry_run(
         ),
         encoding="utf-8",
     )
+    from mm.osprobes import win
+
+    def unreachable_volumes(self, name):
+        raise win.ProbeError("the volume probe is unreachable in this test")
+
+    # The warning is the contract under test, so the probe must fail on a real
+    # Windows host too, where PowerShell would otherwise answer it.
+    monkeypatch.setattr(win.WindowsProbes, "query", unreachable_volumes)
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     status = cli.main(
