@@ -15,7 +15,6 @@ from mm import cli, findings, locations
 from mm.sections import SectionResult, windows_repos
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
-AUDIT_PS1 = SCRIPTS_DIR / "audit.ps1"
 PROCESS_TIMEOUT = int(os.environ.get("MACHINE_MAINTENANCE_TEST_TIMEOUT", "180"))
 
 

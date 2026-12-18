@@ -1,10 +1,9 @@
 """The processes section: failed systemd units and the orphan census.
 
-Linux reproduces audit.sh's ``run_processes_audit``: a failed-unit check that
-reports blocked rather than clean when ``systemctl`` is absent or errors, and an
-orphan census over ``ps`` output. macOS keeps the two unimplemented-health
-blocked stubs (design spec non-goals); the listener and launch-agent checks
-stay unimplemented, so they are reported blocked and never clean.
+Linux reports failed systemd units, with an absent or failing ``systemctl``
+reported blocked rather than clean, and censuses orphans from ``ps`` output.
+The macOS listener and launch-agent checks are unimplemented, so they are
+reported blocked and never clean.
 """
 
 from __future__ import annotations

@@ -21,7 +21,7 @@ from . import deletion, guards
 
 Runner = Callable[..., ProcResult]
 
-# Bounds kept from cleanup.sh: git calls 30 s, tool purge commands 120 s.
+# Bounds kept from the cleanup CLI: git calls 30 s, tool purge commands 120 s.
 GIT_TIMEOUT_SECONDS = 30.0
 CLEAN_TIMEOUT_SECONDS = 120.0
 
@@ -33,7 +33,7 @@ CACHE_CLEAN_COMMANDS: dict[str, tuple[str, ...]] = {
     "cache_uv": ("uv", "cache", "prune"),
 }
 
-# Approved directories removed recursively, exactly the set cleanup.sh lists.
+# Approved directories removed recursively, exactly the set the cleanup CLI lists.
 EXACT_DELETE_DIR_KINDS = frozenset({"cache_xcode_deriveddata"})
 
 HANDLED_KINDS = (
@@ -50,7 +50,7 @@ HANDLED_KINDS = (
 )
 
 # Git's own refusal when a lock was taken after the removal precheck (PR 126),
-# in both spellings Git versions use, as cleanup.ps1 matches them.
+# in both spellings Git versions use, as the cleanup runner matches them.
 LOCKED_TREE_FATAL = re.compile(
     r"^fatal: (?:cannot remove a locked working tree|.+ is a locked working tree)"
 )

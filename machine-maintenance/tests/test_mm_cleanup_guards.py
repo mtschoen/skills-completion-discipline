@@ -1,6 +1,6 @@
-"""Cleanup guards the switched-over behavior tests do not already pin.
+"""Cleanup guards that the behavior tests do not already pin.
 
-Every guard cleanup.sh carries must exist in the Python runner and fail
+Every cleanup guard must exist in the runner and fail
 closed (design spec sections 1 and 6). The worktree, cache-binding and
 process guards are pinned end to end by test_worktree_recheck.py,
 test_unix_worktree_lock.py, test_cache_target_binding.py and
@@ -302,6 +302,30 @@ def test_exact_delete_kind_skips_a_missing_target(tmp_path: Path) -> None:
     assert records[0]["outcome"] == "skipped_missing"
 
 
+def test_needs_judgment_classification_is_refused_on_every_platform(
+    tmp_path: Path,
+) -> None:
+    protected = tmp_path / "keep-me.tmp"
+    protected.write_text("important WIP", encoding="utf-8")
+    item = {**_item("unmerged_wip", protected), "classification": "needs-judgment"}
+    manifest = tmp_path / "judgment-manifest.json"
+    manifest.write_text(json.dumps([item]), encoding="utf-8")
+    log = tmp_path / "judgment-log.jsonl"
+
+    status = cleanup_runner.run(
+        manifest,
+        log,
+        True,
+        locations.Environment("linux", str(tmp_path), {}),
+    )
+
+    records = [json.loads(line) for line in log.read_text().splitlines()]
+    assert status == 2
+    assert records[0]["outcome"] == "refused"
+    assert "only 'safe-mechanical' is allowed" in records[0]["stderr"]
+    assert protected.read_text(encoding="utf-8") == "important WIP"
+
+
 def test_unknown_kind_refuses_while_the_rest_of_the_manifest_runs(
     tmp_path: Path,
 ) -> None:
@@ -576,7 +600,7 @@ def test_worktree_lock_check_counts_an_empty_git_answer_as_locked(
 def test_a_crashing_handler_is_a_failed_item_and_the_manifest_continues(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The runner's broad catch keeps cleanup.sh's contract for handler bugs."""
+    """The runner's broad catch keeps the cleanup CLI's contract for handler bugs."""
 
     def exploding_handler(kind, item, target_path, environment, runner=None):
         if kind == "mystery_kind":

@@ -114,17 +114,7 @@ jobs:
     # Gitea owns this compatibility check; the GitHub mirror skips it.
     # pytest is pinned below 9 because pytest 9 dropped Python 3.9.
     #
-    # It covers tests/test_mm_*.py rather than the whole machine-maintenance
-    # suite, which cannot run under 3.9 today for one measured reason: the
-    # four Windows-scoped test modules (test_windows_audit_failures,
-    # test_windows_cleanup_lock, test_windows_plugin_registry and
-    # test_windows_squash_merge) annotate signatures with PEP 604 unions, so
-    # they fail to import (they gain `from __future__ import annotations` as
-    # slices 4 and 5 switch them over). Slice 3 switched every Unix cleanup
-    # test to mm.py, so nothing runs the cleanup.sh embedded script anymore,
-    # whose `-> tuple[list[str] | None, str]` annotation raises TypeError at
-    # def time on 3.9; cleanup.sh itself stays until slice 6 deletes it. This
-    # leg widens to `pytest tests` once the four modules are switched.
+    # The complete behavior suite runs under the minimum interpreter.
     if: github.server_url != 'https://github.com'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -139,7 +129,7 @@ jobs:
         run: python ci/python-floor.py machine-maintenance/scripts
       - name: machine-maintenance pytest on 3.9
         working-directory: machine-maintenance
-        run: python -m pytest tests/test_mm_*.py -q
+        run: python -m pytest tests/ -q
 
   mod:
     # The wrap mod's own suite (wrap/tests/mod/*.test.ts) runs under the Claude

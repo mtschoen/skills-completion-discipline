@@ -2,11 +2,9 @@
 
 These tests pin the three mechanical gates the design spec section 5 asks for
 (guard region, ast floor check, ruff py39 target) and the honest boundary of the
-two subcommands. Slice 2 of issue 145 implements the Unix audit sections, so
-``audit`` now runs real probes: a probe that cannot run reports blocked and
-never clean, and each selected section publishes a raw payload. Slice 3 lands
-the shared cleanup runner for Linux and macOS; on Windows ``cleanup`` keeps
-refusing until migration slice 5 lands the Windows kinds.
+two subcommands. ``audit`` runs real probes: a probe that cannot run reports
+blocked and never clean, and each selected section publishes a raw payload.
+``cleanup`` uses the shared runner and per-kind handlers on every supported OS.
 """
 
 from __future__ import annotations

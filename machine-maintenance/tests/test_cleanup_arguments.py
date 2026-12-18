@@ -1,11 +1,10 @@
 """`mm.py cleanup` must validate its command line before it reads or deletes.
 
-A flag that lost its operand, an unknown flag, and a missing manifest each used
-to reach a later check and report something other than the argument that was
-wrong, or to run with a default. These cases pin the explicit errors, `--help`,
-and the unchanged dry-run behavior for the Python cleanup entry point, keeping
-every string the cleanup.sh argument tests pinned (issue 104 item 7, migration
-slice 3). Every case runs against a temporary manifest and a temporary output
+A flag that loses its operand, an unknown flag, and a missing manifest must
+name the argument that is wrong instead of reaching a later check or running
+with a default. These cases pin the explicit errors, `--help`, and dry-run
+behavior for the cleanup entry point. Every case runs against a temporary
+manifest and a temporary output
 directory, so no host cache, worktree, or forge is touched.
 """
 
@@ -20,11 +19,6 @@ import pytest
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent / "scripts"
 MM_PY = SCRIPTS_DIR / "mm.py"
 PROCESS_TIMEOUT = int(os.environ.get("MACHINE_MAINTENANCE_TEST_TIMEOUT", "120"))
-
-pytestmark = pytest.mark.skipif(
-    sys.platform == "win32",
-    reason="Unix cleanup runs on Linux/macOS; Windows cleanup arrives in slice 5",
-)
 
 # Flags that take an operand, and the flags they can swallow when the operand
 # is left out.

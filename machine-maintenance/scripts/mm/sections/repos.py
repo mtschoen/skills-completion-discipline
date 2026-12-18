@@ -1,15 +1,13 @@
 """The repos section: repository enumeration and worktree classification.
 
-This reproduces audit.sh's ``run_repos_audit`` exactly: one-level walks under
-each repo root, the sibling ``*-worktrees`` parent convention, and the
-locked / merged-clean / needs-review classification with the merge evidence the
-cleanup guard re-checks before removal (PR 140). Git runs through the injected
-bounded runner, so a missing or failing git reports the same empty evidence
-audit.sh did rather than raising.
+One-level walks under each repo root follow the sibling ``*-worktrees`` parent
+convention. Worktrees receive locked, merged-clean or needs-review
+classification with merge evidence that the cleanup guard re-checks before
+removal. Git runs through the injected bounded runner, so a missing or failing
+git produces empty evidence rather than raising.
 
-The squash-merge forge lookup stays a slice 4 concern: like audit.sh, this
-section records only ``forge_token_set=yes|no`` and never sends the token
-anywhere (design spec section 8, decision 1).
+This section records ``forge_token_set=yes|no`` and never sends the token
+anywhere.
 """
 
 from __future__ import annotations

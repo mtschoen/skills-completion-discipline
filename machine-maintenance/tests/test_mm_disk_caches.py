@@ -246,7 +246,7 @@ def test_the_macos_column_resolves_on_a_linux_runner(
     if kind in NEW_SINGLE_KINDS:
         environment, target, _source, exists = _setup(kind, os_name="macos")
     else:
-        # cache_uv keeps its audit.sh shape; relocate it through the table.
+        # cache_uv keeps its raw-byte evidence shape; relocate it through the table.
         environment = locations.Environment(
             os_name="macos", home=str(HOME), variables={"HOME": str(HOME), "PATH": ""}
         )

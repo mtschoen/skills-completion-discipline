@@ -142,7 +142,7 @@ def section_line(section: str, text: str) -> str:
 
 
 def format_bytes(value: int) -> str:
-    """The Windows ``Format-Bytes`` thresholds, shared by every platform."""
+    """Format byte counts with thresholds shared by every platform."""
     size = int(value or 0)
     if size >= 1024**3:
         return f"{size / 1024**3:.2f} GB"
@@ -327,6 +327,8 @@ def render_report(
         "",
     ]
     if findings:
+        if os_name == "windows":
+            lines += ["Suggested commands below are PowerShell commands.", ""]
         lines += _finding_blocks(findings)
     else:
         lines += ["No findings surfaced across the selected sections.", ""]

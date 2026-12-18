@@ -6,11 +6,10 @@ ruling 1, design spec sections 1 and 4). A resolution whose status is
 ``absent`` is skipped with no entry; ``blocked`` is reported blocked and never
 clean; ``resolved`` is measured and compared against its threshold.
 
-The four package caches audit.sh already had (uv, pip, npm, pnpm) keep its raw
-byte evidence, its strict ``>`` threshold and its finding text. The cache kinds
-ruling 2 adds to Unix keep the Windows probe's shape: ``Format-Bytes`` evidence,
-a ``>=`` threshold and an "under threshold" clean line. Every other difference
-from audit.sh is listed in the slice 2 report.
+The uv, pip, npm and pnpm caches use raw-byte evidence, a strict ``>``
+threshold and their cache-specific finding text. The additional cache kinds
+use formatted-byte evidence, a ``>=`` threshold and an "under threshold"
+clean line.
 """
 
 from __future__ import annotations

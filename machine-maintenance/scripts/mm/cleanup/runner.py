@@ -1,10 +1,10 @@
 """The manifest loop, the classification gate, the log writer and the exits.
 
-Per item the runner keeps cleanup.sh's gate order: the classification gate
+Per item the runner keeps the cleanup CLI's gate order: the classification gate
 (only ``safe-mechanical`` executes), the ``uv cache clean`` trap, the
-absolute-path gate (cleanup.ps1's, for every kind), the precondition
+absolute-path gate (the cleanup runner's, for every kind), the precondition
 dispatch, and only under ``--execute`` the per-kind handler. A dry run is the
-default and still evaluates preconditions, exactly as cleanup.sh does, so a
+default and still evaluates preconditions, exactly as the cleanup CLI does, so a
 dry run reports the same skips a real run would hit.
 A refused or blocked item never stops the rest of the manifest.
 
@@ -127,8 +127,8 @@ def _gate_refusal(
         )
     # A relative or empty path resolves against this process's working
     # directory, so cleanup cannot prove it would touch the approved target.
-    # cleanup.ps1 refuses it for every kind, before any precondition. The test
-    # is the host's own path syntax, as every handler's, so a Windows host also
+    # The runner refuses it for every kind before any precondition. The test
+    # uses the host's own path syntax, as every handler does, so Windows also
     # refuses ``C:relative`` and ``\rooted``.
     if not target_path.strip() or not Path(target_path).is_absolute():
         return (
@@ -213,7 +213,7 @@ def run(
                 kind, item, target_path, environment, runner
             )
         except Exception as exc:
-            # cleanup.sh's broad catch: any handler crash is a failed item,
+            # the cleanup CLI's broad catch: any handler crash is a failed item,
             # logged with its reason, and the rest of the manifest still runs.
             outcome, stderr_text = "failed", str(exc)
         if outcome == "failed":

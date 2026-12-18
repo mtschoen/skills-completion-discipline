@@ -1,8 +1,8 @@
 """The harness section: retired model IDs in agent config files.
 
-audit.sh grepped four config files for ``gpt-5.6``, ``terra`` and ``-fast``
-model IDs; this reads the same files and applies the same case-insensitive
-pattern in Python, reporting blocked on a read failure instead of treating it
+Four config files are scanned for ``gpt-5.6``, ``terra`` and ``-fast`` model
+IDs with a case-insensitive pattern, reporting blocked on a read failure
+instead of treating it
 as a clean scan (design spec section 1). The hook-validation, MCP-resolution
 and stale-project checks stay unimplemented blocked stubs (non-goals).
 """

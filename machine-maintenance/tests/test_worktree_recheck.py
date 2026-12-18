@@ -298,8 +298,9 @@ def test_unix_audit_records_worktree_identity(
     output = tmp_path / "audit"
     result = subprocess.run(
         [
-            _tool("bash"),
-            str(SCRIPTS_DIR / "audit.sh"),
+            sys.executable,
+            str(SCRIPTS_DIR / "mm.py"),
+            "audit",
             "--sections",
             "repos",
             "--repo-roots",

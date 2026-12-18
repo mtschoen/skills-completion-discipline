@@ -10,7 +10,7 @@ Each entry in `findings.json` reuses the base finding fields defined in `../../p
 - `os`: `"windows" | "linux" | "macos"`
 - `classification`: `"safe-mechanical" | "needs-judgment" | "needs-elevation"`
 - `reclaim_bytes`: integer byte count (0 when not a disk reclaim item)
-- `precondition`: machine-checkable guard verified by `cleanup.ps1` / `cleanup.sh` before acting (for example `"none"`, `"process_stopped:sublime_text"`, `"process_stopped:dotnet,MSBuild,VBCSCompiler"`, `"no_uv_lock"`, `"worktree_clean"`)
+- `precondition`: machine-checkable guard verified by `mm.py cleanup` before acting (for example `"none"`, `"process_stopped:sublime_text"`, `"process_stopped:dotnet,MSBuild,VBCSCompiler"`, `"no_uv_lock"`, `"worktree_clean"`)
 - `action`: exact single-purpose command or path list that the cleanup script will execute
 
 ## Scan boundary rules
@@ -93,7 +93,7 @@ See `references/systemic-checks.md` for full background.
 | Retired model pins & stale trust entries | Retired model IDs (`gpt-5.6`, `terra`, or any `-fast` variant) or wrong-tier pins cause runtime failures | Inspect `$HOME/.config/opencode/opencode.json`, `$HOME/.qwen/settings.json`, `$HOME/.codex/config.toml` (including `[projects]` paths), `$HOME/.pr-crew/config.toml`, `$HOME/.claude/settings.json` | No |
 | Global CLI currency | Outdated agent CLIs miss protocol fixes | `npm outdated -g --json` | No |
 
-Current limitation: Unix hook validation, MCP command resolution, and stale-project evaluation are not implemented. The Unix audit reports them as blocked or skipped; model-ID clean claims name only successfully inspected files.
+Current limitation: Unix hook validation, MCP command resolution, and stale-project evaluation are not implemented. The audit reports them as blocked or skipped; model-ID clean claims name only successfully inspected files.
 
 ---
 

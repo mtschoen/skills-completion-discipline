@@ -110,8 +110,9 @@ def test_unix_removal_keeps_lock_taken_after_audit(
     audit_output = tmp_path / "audit"
     audit = subprocess.run(
         [
-            bash,
-            str(SCRIPTS_DIR / "audit.sh"),
+            sys.executable,
+            str(SCRIPTS_DIR / "mm.py"),
+            "audit",
             "--sections",
             "repos",
             "--repo-roots",

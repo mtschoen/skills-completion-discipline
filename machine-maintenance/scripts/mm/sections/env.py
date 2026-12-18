@@ -1,8 +1,8 @@
 """The env section: PATH hygiene and global git safe.directory bloat.
 
-PATH is split on ``:`` exactly as audit.sh does, preserving empty fields, and
-the duplicate detector reproduces its ``:entry:`` substring accumulator so the
-counts match for the same PATH. The safe.directory probe distinguishes git's
+PATH is split on ``:`` with empty fields preserved. The duplicate detector uses
+a ``:entry:`` substring accumulator, so repeated entries are counted
+consistently across the whole value. The safe.directory probe distinguishes git's
 exit 1 (no value, a clean zero) from a fatal error (blocked) and from git being
 absent (blocked), keeping ``raw/env.json`` ``safe_directory_count`` null only
 when the count could not be read.

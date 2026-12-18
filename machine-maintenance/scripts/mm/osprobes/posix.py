@@ -7,7 +7,7 @@ read as clean (design spec section 3, PR 55 semantics). The returned message
 bodies carry no ``[section]`` prefix; the calling section adds it with
 :func:`mm.findings.section_line`.
 
-``pgrep`` serves the cleanup process guard (PR 143, migration slice 3): its
+``pgrep`` serves the cleanup process guard: its
 exit codes are evidence the guard in ``mm.cleanup.guards`` interprets, so the
 raw bounded result is returned unchanged.
 """
@@ -21,8 +21,8 @@ from ..proc import DEFAULT_TIMEOUT_SECONDS, ProcResult, run_bounded
 
 Runner = Callable[..., ProcResult]
 
-# The orphan census matches these command names, anchored, exactly as audit.sh
-# does, so a process called ``nodejs`` or ``python3.13`` is not swept in.
+# The orphan census matches these complete command names, so a process called
+# ``nodejs`` or ``python3.13`` is not swept in.
 ORPHAN_COMMANDS = ("node", "python", "pytest", "pwsh", "bash")
 
 _NOT_FOUND = "was not found on PATH"
@@ -123,8 +123,8 @@ def pgrep_full_match(
 def brew_cleanup_preview(runner: Runner = run_bounded) -> tuple[str, bool]:
     """``brew cleanup -n`` last line, and whether brew ran at all.
 
-    A missing brew is not a blocked entry on macOS: audit.sh skips the finding
-    silently, so this returns ``("", False)`` and the section emits nothing.
+    A missing or failing brew returns ``("", False)`` and the section emits no
+    finding or blocked entry.
     """
     result = runner(("brew", "cleanup", "-n"), timeout=DEFAULT_TIMEOUT_SECONDS)
     if _unavailable(result) or not result.ok:
@@ -149,8 +149,8 @@ def tmutil_snapshot_count(runner: Runner = run_bounded) -> tuple[int, bool]:
 def parse_journal_units(output: str) -> str | None:
     """The size unit letter from a recognized journalctl usage line.
 
-    Returns ``None`` when the output does not match audit.sh's strict regex, so
-    the section reports blocked rather than guessing. The returned letter is one
+    Returns ``None`` when the output does not match the strict usage-line
+    regex, so the section reports blocked rather than guessing. The returned letter is one
     of ``K M G T P`` or the empty string for a bare byte count.
     """
     match = re.match(

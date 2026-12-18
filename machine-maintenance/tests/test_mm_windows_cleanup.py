@@ -417,6 +417,125 @@ def test_squash_merge_proof_skips_only_ancestry_probe(tmp_path: Path) -> None:
     assert not any("merge-base" in call for call in calls)
 
 
+def test_worktree_prunable_timeout_preserves_evidence(tmp_path: Path) -> None:
+    calls = []
+
+    def timed_out(argv, **_kwargs) -> ProcResult:
+        calls.append(tuple(argv))
+        return ProcResult(tuple(argv), -1, timed_out=True, error="timed out after 30s")
+
+    outcome, reason = handlers.handle_item(
+        "worktree_prunable",
+        {},
+        str(tmp_path / "space repo"),
+        _environment(tmp_path),
+        timed_out,
+    )
+
+    assert outcome == "failed"
+    assert reason == "timed out after 30s"
+    assert calls == [("git", "-C", str(tmp_path / "space repo"), "worktree", "prune")]
+
+
+@pytest.mark.parametrize("repository_name", ["space repo", "café repo"])
+def test_registration_recheck_handles_repository_path_characters(
+    tmp_path: Path, repository_name: str
+) -> None:
+    worktree = tmp_path / repository_name / "merged café"
+
+    def still_registered(argv, **_kwargs) -> ProcResult:
+        return ProcResult(
+            tuple(argv), 0, stdout=f"worktree {worktree}\0HEAD {'1' * 40}\0\0"
+        )
+
+    outcome, reason = handlers.registration_recheck_after_failure(
+        str(worktree),
+        str(tmp_path / repository_name / ".git"),
+        str(worktree),
+        "fatal: simulated lock kept worktree registered",
+        _environment(tmp_path),
+        still_registered,
+    )
+
+    assert outcome == "failed"
+    assert "worktree remains registered at" in reason
+    assert str(worktree) in reason
+
+
+def test_registration_recheck_uses_windows_case_insensitive_comparison(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(handlers.os.path, "normcase", lambda path: path.lower())
+    worktree = tmp_path / "space repo-worktrees" / "merged"
+    altered_case = str(worktree).replace("space repo", "SPACE REPO")
+
+    def still_registered(argv, **_kwargs) -> ProcResult:
+        return ProcResult(tuple(argv), 0, stdout=f"worktree {worktree}\0\0")
+
+    outcome, reason = handlers.registration_recheck_after_failure(
+        altered_case,
+        str(tmp_path / "space repo" / ".git"),
+        str(worktree),
+        "fatal: simulated lock kept worktree registered",
+        _environment(tmp_path),
+        still_registered,
+    )
+
+    assert outcome == "failed"
+    assert "worktree remains registered at" in reason
+
+
+def test_registration_recheck_matches_manifest_symlink_to_git_root(
+    tmp_path: Path,
+) -> None:
+    worktree = tmp_path / "café repo-worktrees" / "merged café"
+    worktree.mkdir(parents=True)
+    alias = tmp_path / "workspace-link"
+    alias.symlink_to(worktree.parent.parent, target_is_directory=True)
+    manifest_path = alias / worktree.parent.name / worktree.name
+
+    def still_registered(argv, **_kwargs) -> ProcResult:
+        return ProcResult(tuple(argv), 0, stdout=f"worktree {worktree}\0\0")
+
+    outcome, reason = handlers.registration_recheck_after_failure(
+        str(manifest_path),
+        str(tmp_path / "café repo" / ".git"),
+        str(worktree),
+        "fatal: simulated lock kept worktree registered",
+        _environment(tmp_path),
+        still_registered,
+    )
+
+    assert outcome == "failed"
+    assert f"worktree remains registered at {manifest_path}" in reason
+
+
+def test_locked_worktree_with_non_ascii_path_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worktree = tmp_path / "café repo-worktrees" / "merged café"
+    worktree.mkdir(parents=True)
+    monkeypatch.setattr(guards, "worktree_verified", lambda *_args: (True, ""))
+    monkeypatch.setattr(guards, "worktree_locked", lambda *_args: True)
+
+    def must_not_remove(argv, **_kwargs) -> ProcResult:
+        if "rev-parse" in argv and "HEAD" in argv:
+            return ProcResult(tuple(argv), 0, "1" * 40 + "\n")
+        raise AssertionError("locked worktree must not reach removal")
+
+    outcome, reason = handlers.handle_item(
+        "worktree_merged_clean",
+        {"tip_sha": "1" * 40},
+        str(worktree),
+        _environment(tmp_path),
+        must_not_remove,
+    )
+
+    assert outcome == "refused"
+    assert reason == "Worktree is locked; refusing removal"
+    assert worktree.is_dir()
+
+
 def test_failed_worktree_removal_rechecks_porcelain_registration(
     tmp_path: Path,
 ) -> None:

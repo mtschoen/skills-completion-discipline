@@ -27,6 +27,10 @@ def _git_entry(path: str) -> bool:
     return True
 
 
+def _powershell_literal(path: str) -> str:
+    return "'" + path.replace("'", "''") + "'"
+
+
 def _review(worktree, branch, parent, dirty, status):
     dirty_text = "unknown" if dirty is None else str(dirty)
     return Finding(
@@ -37,7 +41,7 @@ def _review(worktree, branch, parent, dirty, status):
         recommendation="needs_human_judgment",
         confidence="medium",
         rationale="Worktree has uncommitted changes or non-ancestor commits requiring diff review or squash-merge verification",
-        action_on_approval=f"git -C '{worktree}' status -sb; git -C '{worktree}' diff origin/main..HEAD --stat",
+        action_on_approval=f"git -C {_powershell_literal(worktree)} status -sb; git -C {_powershell_literal(worktree)} diff origin/main..HEAD --stat",
         section=SECTION,
         os="windows",
         classification="needs-judgment",
@@ -172,7 +176,7 @@ def _worktree(runner, environment, worktree, parent, token, trusted_url, opener)
         recommendation="delete",
         confidence="high",
         rationale="Worktree is clean and its commits have landed on origin/main; single --force keeps Git's lock check",
-        action_on_approval=f"git -C '{parent}' worktree remove --force '{worktree}'",
+        action_on_approval=f"git -C {_powershell_literal(parent)} worktree remove --force {_powershell_literal(worktree)}",
         section=SECTION,
         os="windows",
         classification="safe-mechanical",
@@ -273,7 +277,7 @@ def _repo(runner, environment, repository):
                 recommendation="needs_human_judgment",
                 confidence="medium",
                 rationale="Verify whether [gone] branches were squash-merged before deleting",
-                action_on_approval=f"git -C '{repository}' branch -d {' '.join(gone)}",
+                action_on_approval=f"git -C {_powershell_literal(repository)} branch -d {' '.join(gone)}",
                 section=SECTION,
                 os="windows",
                 classification="needs-judgment",
@@ -307,7 +311,7 @@ def _repo(runner, environment, repository):
                 recommendation="delete",
                 confidence="high",
                 rationale="Worktree directory is gone; prune removes stale metadata",
-                action_on_approval=f"git -C '{repository}' worktree prune",
+                action_on_approval=f"git -C {_powershell_literal(repository)} worktree prune",
                 section=SECTION,
                 os="windows",
                 classification="safe-mechanical",

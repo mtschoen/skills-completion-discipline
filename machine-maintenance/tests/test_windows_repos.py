@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -80,6 +81,35 @@ def test_repo_census_and_merged_worktree_evidence(tmp_path: Path) -> None:
     assert merged.path == str(worktree)
     assert merged.audited_head == merged.tip_sha
     assert merged.merge_proof == "ancestor"
+    assert f"git -C '{repository}'" in merged.action_on_approval
+    assert 'git -C "' not in merged.action_on_approval
+
+
+def test_suggested_command_preserves_powershell_metacharacters(tmp_path: Path) -> None:
+    shell = shutil.which("pwsh") or shutil.which("powershell")
+    if shell is None:
+        pytest.skip("PowerShell is required to execute the suggested command")
+    home = tmp_path / "home"
+    home.mkdir()
+    repository, worktree = merged_worktree(home, "repo$`'")
+    result = windows_repos.run(environment(home), repo_roots=str(home))
+    merged = next(
+        item for item in result.findings if item.kind == "worktree_merged_clean"
+    )
+    assert f"git -C '{str(repository).replace(chr(39), chr(39) * 2)}'" in (
+        merged.action_on_approval
+    )
+
+    completed = subprocess.run(
+        [shell, "-NoProfile", "-Command", merged.action_on_approval],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert not worktree.exists()
+    assert repository.exists()
 
 
 def test_empty_parent_and_temp_checkouts_are_counted(tmp_path: Path) -> None:

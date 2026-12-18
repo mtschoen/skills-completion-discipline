@@ -3,7 +3,7 @@
 Every guard fails closed: a check that cannot run, times out, or reports
 anything unexpected refuses the item and never lets the runner proceed
 (design spec sections 1 and 6). The reasons stay word-compatible with
-``cleanup.sh`` so the switched-over behavior tests pin the same strings and
+``mm.py cleanup`` so the behavior tests pin the same strings and
 operators see the same log messages.
 
 Guards inspect and decide; they never delete anything. :mod:`mm.cleanup.handlers`
@@ -24,7 +24,7 @@ from ..proc import ProcResult, run_bounded
 
 Runner = Callable[..., ProcResult]
 
-# Git and cache-query probes keep cleanup.sh's 30 second bound.
+# Git and cache-query probes keep the cleanup CLI's 30 second bound.
 GIT_TIMEOUT_SECONDS = 30.0
 CACHE_QUERY_TIMEOUT_SECONDS = 30.0
 
@@ -42,7 +42,7 @@ PROCESS_OPERATIONS = {
 
 
 def anchored_pattern(name: str) -> str:
-    """The ``pgrep -f`` pattern cleanup.sh builds for one guarded tool name."""
+    """The ``pgrep -f`` pattern the cleanup CLI builds for one guarded tool name."""
     operation = PROCESS_OPERATIONS.get(name, re.escape(name))
     return (
         r"(^|[/[:space:]])" + operation + r"(-cli\.[cm]?js|\.[cm]?js)?([[:space:]]|$)"

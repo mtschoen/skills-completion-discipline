@@ -1,9 +1,9 @@
 """The os section: pending reboot flag and the unimplemented SMART/clock stubs.
 
-Linux reproduces audit.sh's ``/var/run/reboot-required`` check. SMART health and
-clock synchronization stay unimplemented on every Unix platform, so they are
-reported blocked and never clean (design spec non-goals). ``raw/os.json`` keeps
-audit.sh's ``is_root`` and ``skip_elevated`` flags.
+Linux checks ``/var/run/reboot-required``. SMART health and clock
+synchronization are unimplemented on every Unix platform, so they are reported
+blocked and never clean. ``raw/os.json`` records the ``is_root`` and
+``skip_elevated`` flags.
 """
 
 from __future__ import annotations

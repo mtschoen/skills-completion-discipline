@@ -1,4 +1,4 @@
-"""Capped tree sizing, the shared replacement for `du -sk` and Measure-TreeFast.
+"""Capped tree sizing for files and directories.
 
 Sizes are apparent byte totals (`st_size`), not block-rounded disk usage, so
 sizing needs no platform tool and reports the same number on every operating

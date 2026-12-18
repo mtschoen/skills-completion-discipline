@@ -4,12 +4,12 @@
   on Linux, macOS and Windows. Native Windows APIs stay behind lazy probes,
   and every failed probe reports blocked rather than a clean result.
 - ``cleanup`` validates its whole command line before it reads the manifest,
-  keeps cleanup.sh's pinned error strings and exit-1 contract for a bad
+  keeps the pinned error strings and exit-1 contract for a bad
   command line (issue 104 item 7), and runs the shared manifest loop in
   ``cleanup/runner.py`` on every supported OS with a dry run as the default.
 
-``scripts/audit.sh``, ``audit.ps1``, ``cleanup.sh`` and ``cleanup.ps1`` stay
-the entry points SKILL.md documents until migration slice 6.
+``scripts/mm.py`` is the Unix entry point, and ``scripts/mm.ps1`` launches it
+on Windows with raw argument forwarding.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ and 0 otherwise. An invalid command line exits 1 before the manifest is read.
 
 
 def translate_parse_error(message: str) -> str:
-    """argparse wording mapped onto the error strings cleanup.sh pins."""
+    """argparse wording mapped onto the error strings the cleanup CLI pins."""
     if message.startswith("unrecognized arguments:"):
         return f"Unknown argument: {message.split(':', 1)[1].strip()}"
     if message.startswith("argument ") and message.endswith("expected one argument"):
@@ -67,14 +67,14 @@ def translate_parse_error(message: str) -> str:
 
 
 class CompatParser(argparse.ArgumentParser):
-    """Parser with cleanup.sh's error contract: named errors, exit status 1."""
+    """Parser with the cleanup CLI's error contract: named errors, exit status 1."""
 
     def error(self, message: str) -> NoReturn:
         self.exit(EXIT_ERROR, f"{translate_parse_error(message)}\n")
 
 
 class CleanupHelpFormatter(argparse.HelpFormatter):
-    """Renders cleanup.sh's usage text verbatim for ``cleanup --help``."""
+    """Renders the cleanup CLI's usage text verbatim for ``cleanup --help``."""
 
     def format_help(self) -> str:
         return CLEANUP_USAGE
@@ -142,13 +142,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     # --manifest is validated in _cleanup, not by argparse's required=True:
     # a required-argument error would fire inside the subparser before the top
-    # parser reports an unknown argument, and cleanup.sh reports the unknown
+    # parser reports an unknown argument, and the cleanup CLI reports the unknown
     # argument first ("Unknown argument: --frobnicate", not a missing
     # manifest).
     cleanup.add_argument("--manifest", "-Manifest", dest="manifest", default=None)
     cleanup.add_argument("--output-dir", "-OutputDir", dest="output_dir", default=None)
     # Both mode flags write one destination so the last flag on the command
-    # line wins, exactly as cleanup.sh's EXECUTE variable does; the default
+    # line wins, exactly as the cleanup CLI's EXECUTE variable does; the default
     # stays a dry run.
     cleanup.add_argument(
         "--dry-run", "-DryRun", dest="execute", action="store_false", default=False
@@ -223,7 +223,7 @@ def _cleanup(namespace: argparse.Namespace) -> int:
 
     The command line is fully accepted before the manifest is read or the
     output directory is created, and every refusal names the operand that is
-    wrong, keeping cleanup.sh's contract (issue 104 item 7).
+    wrong, keeping the cleanup CLI's contract (issue 104 item 7).
     """
     environment = locations.host_environment()
     if namespace.manifest is None:

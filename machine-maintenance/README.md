@@ -1,6 +1,6 @@
 # machine-maintenance
 
-A script-driven skill that runs a whole-host health check and cleanup across Windows, Linux, and macOS: disk and package caches, git repositories and worktrees fleet-wide, background processes and startup entries, persisted PATH and environment variables, coding-agent harness configurations, and OS health. The audit scripts are strictly read-only and emit structured JSON findings plus a markdown report; the cleanup scripts execute only owner-approved `safe-mechanical` items after verifying per-item runtime preconditions.
+A script-driven skill that runs a whole-host health check and cleanup across Windows, Linux, and macOS: disk and package caches, git repositories and worktrees fleet-wide, background processes and startup entries, persisted PATH and environment variables, coding-agent harness configurations, and OS health. The audit is strictly read-only and emits structured JSON findings plus a markdown report; cleanup executes only owner-approved `safe-mechanical` items after verifying per-item runtime preconditions.
 
 ## Usage
 
@@ -8,38 +8,38 @@ Run a read-only audit across all six sections (`disk`, `repos`, `processes`, `en
 
 ```powershell
 # Windows (PowerShell 7)
-pwsh machine-maintenance/scripts/audit.ps1 -OutputDir "$env:TEMP\mm-audit" -SkipElevated
+pwsh machine-maintenance/scripts/mm.ps1 audit -OutputDir "$env:TEMP\mm-audit" -SkipElevated
 ```
 
 ```bash
 # Linux and macOS
-bash machine-maintenance/scripts/audit.sh --output-dir "${TMPDIR:-/tmp}/mm-audit" --skip-elevated
+python3 machine-maintenance/scripts/mm.py audit --output-dir "${TMPDIR:-/tmp}/mm-audit" --skip-elevated
 ```
 
 Run cleanup from an approved manifest (defaults to dry-run; pass `-Execute` or `--execute` to apply):
 
 ```powershell
 # Windows dry-run, then execute
-pwsh machine-maintenance/scripts/cleanup.ps1 -Manifest "$env:TEMP\mm-audit\approved.json" -DryRun
-pwsh machine-maintenance/scripts/cleanup.ps1 -Manifest "$env:TEMP\mm-audit\approved.json" -Execute
+pwsh machine-maintenance/scripts/mm.ps1 cleanup -Manifest "$env:TEMP\mm-audit\approved.json" -DryRun
+pwsh machine-maintenance/scripts/mm.ps1 cleanup -Manifest "$env:TEMP\mm-audit\approved.json" -Execute
 ```
 
 ```bash
 # Linux and macOS dry-run, then execute
-bash machine-maintenance/scripts/cleanup.sh --manifest "${TMPDIR:-/tmp}/mm-audit/approved.json" --dry-run
-bash machine-maintenance/scripts/cleanup.sh --manifest "${TMPDIR:-/tmp}/mm-audit/approved.json" --execute
-bash machine-maintenance/scripts/cleanup.sh --help
+python3 machine-maintenance/scripts/mm.py cleanup --manifest "${TMPDIR:-/tmp}/mm-audit/approved.json" --dry-run
+python3 machine-maintenance/scripts/mm.py cleanup --manifest "${TMPDIR:-/tmp}/mm-audit/approved.json" --execute
+python3 machine-maintenance/scripts/mm.py cleanup --help
 ```
 
-`cleanup.sh` accepts its whole command line before it reads the manifest or changes anything: a flag whose operand is missing, including an operand that is itself a flag, an unknown argument, an absent `--manifest`, and a manifest that is not an existing file each exit non-zero with an error naming the flag or the path. `--help` prints the usage summary and exits 0.
+`mm.py cleanup` validates its whole command line before it reads the manifest or changes anything: a flag whose operand is missing, including an operand that is itself a flag, an unknown argument, an absent `--manifest`, and a manifest that is not an existing file each exit non-zero with an error naming the flag or the path. `--help` prints the usage summary and exits 0.
 
-Before removing a merged worktree, both cleanup scripts require the audit's recorded HEAD, branch, merge reference, and merge target. They re-check cleanliness, administrative lock files, identity, and merge ancestry, except when Windows recorded forge-verified `merge_proof: squash_merged`, and skip the worktree with a logged reason if evidence is missing, changed, or unreadable. Re-run the audit to refresh skipped entries.
+Before removing a merged worktree, cleanup requires the audit's recorded HEAD, branch, merge reference, and merge target. It re-checks cleanliness, administrative lock files, identity, and merge ancestry, except when Windows recorded forge-verified `merge_proof: squash_merged`, and skip the worktree with a logged reason if evidence is missing, changed, or unreadable. Re-run the audit to refresh skipped entries.
 
-Before clearing an approved package cache (`cache_pip`, `cache_npm`, `cache_uv`), both cleanup scripts run the tool's own cache-location query and refuse unless it resolves to the approved path, which must be absolute, exist, and be a real directory. Windows also refuses a reparse point on the target or any ancestor. A refusal or a failed query is logged with its reason and the rest of the manifest still runs.
+Before clearing an approved package cache (`cache_pip`, `cache_npm`, `cache_uv`), cleanup runs the tool's own cache-location query and refuses unless it resolves to the approved path, which must be absolute, exist, and be a real directory. Windows also refuses a reparse point on the target or any ancestor. A refusal or a failed query is logged with its reason and the rest of the manifest still runs.
 
-Cleanup (`cleanup.ps1` and `mm.py cleanup`, on every OS) refuses any approved item whose manifest `path` is empty or not absolute, because a relative path resolves against the runner's working directory instead of the target the owner approved. The refusal is logged with its reason, keeps exit status 2, and the rest of the manifest still runs.
+Cleanup on every OS refuses any approved item whose manifest `path` is empty or not absolute, because a relative path resolves against the runner's working directory instead of the target the owner approved. The refusal is logged with its reason, keeps exit status 2, and the rest of the manifest still runs.
 
-Before executing an item guarded by a `process_stopped` or `no_uv_lock` precondition, both cleanup scripts match full process command lines instead of process names alone, so runtime-hosted forms such as `python -m pip`, `python -m pytest`, `node .../npm-cli.js`, `npx`, `pnpx`, and `uvx` block the item just like the named tool. Patterns are anchored so an unrelated process that merely mentions a tool name in an argument does not block. Unix uses `pgrep -f`; Windows reads `Win32_Process` CIM command lines. If process inspection fails, or on Windows a runtime host's command line cannot be read, the item is refused with a logged reason and the rest of the manifest still runs.
+Before executing an item guarded by a `process_stopped` or `no_uv_lock` precondition, cleanup matches full process command lines instead of process names alone, so runtime-hosted forms such as `python -m pip`, `python -m pytest`, `node .../npm-cli.js`, `npx`, `pnpx`, and `uvx` block the item just like the named tool. Patterns are anchored so an unrelated process that merely mentions a tool name in an argument does not block. Unix uses `pgrep -f`; Windows reads `Win32_Process` CIM command lines. If process inspection fails, or on Windows a runtime host's command line cannot be read, the item is refused with a logged reason and the rest of the manifest still runs.
 
 The authoritative workflow and operating principles are in [`SKILL.md`](SKILL.md), with detailed per-OS commands and traps in [`references/checklist.md`](references/checklist.md), [`references/cleanup-catalog.md`](references/cleanup-catalog.md), and [`references/systemic-checks.md`](references/systemic-checks.md).
 

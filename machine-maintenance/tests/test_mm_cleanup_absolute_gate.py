@@ -2,7 +2,7 @@
 
 A relative or empty ``path`` resolves against the runner's working directory,
 so the directory cleanup acts on is not the one the owner approved. This pins
-the gate ``cleanup.ps1`` has (``test_windows_absolute_targets.py`` runs that
+the gate the Windows cleanup runner has (``test_windows_absolute_targets.py`` runs that
 script and ``mm.py`` through the same cases) in the shared runner, for both
 operating-system names, and in the one handler that did not check it.
 

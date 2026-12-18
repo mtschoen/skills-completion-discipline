@@ -250,6 +250,11 @@ def test_report_groups_finding_blocks_by_section_and_numbers_them() -> None:
     assert "- **Precondition:** none" in report
 
 
+def test_windows_report_identifies_powershell_suggested_commands() -> None:
+    report = _render(os_name="windows", findings=(_finding(),))
+    assert "Suggested commands below are PowerShell commands." in report
+
+
 def test_report_omits_an_empty_path_bullet() -> None:
     report = _render(findings=(_finding(path=""),))
     assert "**Path:**" not in report

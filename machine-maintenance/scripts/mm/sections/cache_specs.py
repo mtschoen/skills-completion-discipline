@@ -3,9 +3,9 @@
 This is pure data: one :class:`CacheSpec` per single-directory cache kind, the
 probe order, and the enumerating kinds' thresholds. Keeping it apart from
 :mod:`mm.sections.disk` holds that module under the ~500-line budget and gives
-the spec table one home. ``strict`` True reproduces audit.sh's ``>``; False
-reproduces the Windows probe's ``>=``. ``human`` True uses the Windows
-Format-Bytes evidence shape; False uses audit.sh's raw byte shape. ``clean``
+the spec table one home. ``strict`` True selects a ``>`` threshold; False
+selects ``>=``. ``human`` True uses formatted-byte evidence; False uses raw
+bytes. ``clean``
 True emits an "under threshold" line when the cache is resolved but small.
 """
 
@@ -254,7 +254,7 @@ CACHE_SPECS: dict[str, CacheSpec] = {
     ),
 }
 
-# Probe order: the four audit.sh package caches first, then the ruling-2 kinds
+# Probe order: the four package caches first, then the additional cache kinds.
 # in resolver-table order, then the two enumerating kinds.
 SINGLE_CACHE_ORDER: tuple[str, ...] = (
     "cache_uv",
