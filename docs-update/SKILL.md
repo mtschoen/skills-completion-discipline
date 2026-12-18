@@ -38,7 +38,7 @@ Run once, after smoke-test passes and before you declare done / commit / push to
 ## The Check
 
 1. **What did this change alter that is described somewhere?** Public API, CLI flags, commands, setup / build / test steps, config keys, environment variables, architecture, conventions, observable behavior, defaults.
-2. **For each surface below, ask: does this change make any statement here false or incomplete?**
+2. **For each surface below, ask: does this change make any statement here false or incomplete?** Do not rely on memory: grep the terms of the changed behavior (flag, option, default, name, state) across docs, XML doc comments, tooltips and help text, and scripts, and inspect every hit for a stale contract.
 3. **Update only what drifted.** Minimal, justified edits that bring the doc back in line with reality - not a gratuitous rewrite, not a style pass, not new documentation the change didn't call for.
 4. **Bundle the doc edits into the same commit / PR as the code** so a reviewer sees the behavior change and the doc change side by side.
 5. **If unsure whether a doc statement is load-bearing** (would removing or changing it mislead someone?), surface it to the user rather than silently editing or silently skipping.
