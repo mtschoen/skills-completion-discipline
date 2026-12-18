@@ -13,6 +13,7 @@ anywhere.
 from __future__ import annotations
 
 import os
+import shlex
 from collections.abc import Callable
 
 from .. import locations
@@ -115,7 +116,7 @@ def _worktree_findings(
                     "removal would override the lock"
                 ),
                 action_on_approval=(
-                    f'Inspect the lock reason with git -C "{worktree}" '
+                    f"Inspect the lock reason with git -C {shlex.quote(worktree)} "
                     "worktree list --porcelain"
                 ),
                 section=SECTION,
@@ -136,7 +137,7 @@ def _worktree_findings(
                     "Single --force keeps Git's lock check if the worktree is "
                     "locked after this audit"
                 ),
-                action_on_approval=f'git worktree remove --force "{worktree}"',
+                action_on_approval=f"git worktree remove --force {shlex.quote(worktree)}",
                 section=SECTION,
                 os=os_name,
                 classification="safe-mechanical",
@@ -159,8 +160,8 @@ def _worktree_findings(
             confidence="medium",
             rationale="Check squash-merge state or diff against origin/main before removing",
             action_on_approval=(
-                f'git -C "{worktree}" status -sb && '
-                f'git -C "{worktree}" diff origin/main..HEAD --stat'
+                f"git -C {shlex.quote(worktree)} status -sb && "
+                f"git -C {shlex.quote(worktree)} diff origin/main..HEAD --stat"
             ),
             section=SECTION,
             os=os_name,
@@ -236,7 +237,7 @@ def run(
                             recommendation="delete",
                             confidence="high",
                             rationale="Worktree directory already absent on disk",
-                            action_on_approval=f'git -C "{child}" worktree prune',
+                            action_on_approval=f"git -C {shlex.quote(child)} worktree prune",
                             section=SECTION,
                             os=environment.os_name,
                             classification="safe-mechanical",

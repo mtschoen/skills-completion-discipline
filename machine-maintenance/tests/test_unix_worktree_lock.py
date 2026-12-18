@@ -83,7 +83,12 @@ def merged_worktrees(tmp_path: Path) -> tuple[dict[str, str], Path, dict[str, Pa
     parent.mkdir()
     worktrees = {
         name: parent / name
-        for name in ("cleanup-late-lock", "cleanup-control", "command-late-lock")
+        for name in (
+            "cleanup-late-lock",
+            "cleanup-control",
+            "command-late-lock",
+            "issue-159 $dollar `touch injected` \"double' single",
+        )
     }
     for worktree in worktrees.values():
         run_git("-C", str(repository), "worktree", "add", "--detach", str(worktree))
@@ -232,6 +237,54 @@ def test_unix_removal_keeps_lock_taken_after_audit(
         cleanup.stderr,
         records,
     )
+
+
+def test_suggested_removal_acts_on_special_path_issue_159(
+    tmp_path: Path,
+    merged_worktrees: tuple[dict[str, str], Path, dict[str, Path]],
+) -> None:
+    environment, repository, worktrees = merged_worktrees
+    worktree = next(path for path in worktrees.values() if "issue-159" in path.name)
+    output = tmp_path / "audit-special-path"
+    audit = subprocess.run(
+        [
+            sys.executable,
+            str(MM_PY),
+            "audit",
+            "--sections",
+            "repos",
+            "--repo-roots",
+            str(tmp_path),
+            "--output-dir",
+            str(output),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=environment,
+        timeout=PROCESS_TIMEOUT,
+    )
+    assert audit.returncode == 0, audit.stderr
+    finding = next(
+        item
+        for item in json.loads((output / "findings.json").read_text(encoding="utf-8"))
+        if item["path"] == str(worktree)
+    )
+
+    generated = subprocess.run(
+        [_tool("sh"), "-c", finding["action"]],
+        cwd=repository,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=environment,
+        timeout=PROCESS_TIMEOUT,
+    )
+
+    assert generated.returncode == 0, generated.stderr
+    assert not worktree.exists()
+    assert str(worktree) not in _registered(environment, repository)
+    assert not (repository / "injected").exists()
 
 
 def test_unix_handler_rechecks_the_lock_before_removal(

@@ -15,6 +15,7 @@ clean line.
 from __future__ import annotations
 
 import os
+import shlex
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
@@ -148,7 +149,7 @@ def _probe_single_cache(
                 recommendation=spec.recommendation,
                 confidence=spec.confidence,
                 rationale=spec.rationale,
-                action_on_approval=spec.action.format(path=path),
+                action_on_approval=spec.action.format(path=shlex.quote(path)),
                 section=SECTION,
                 os=environment.os_name,
                 classification=spec.classification,
@@ -277,7 +278,7 @@ def _probe_browser_caches(
                         action_on_approval=(
                             f"Remove-Item -LiteralPath '{leaf_path}' -Recurse -Force"
                             if environment.os_name == "windows"
-                            else f'rm -rf "{leaf_path}"'
+                            else f"rm -rf {shlex.quote(leaf_path)}"
                         ),
                         section=SECTION,
                         os=environment.os_name,
@@ -406,7 +407,7 @@ def _macos_disks(
                     recommendation="delete",
                     confidence="high",
                     rationale="Regenerable Xcode build artifacts",
-                    action_on_approval=f'rm -rf "{derived}"/*',
+                    action_on_approval=f"rm -rf {shlex.quote(derived)}/*",
                     section=SECTION,
                     os=environment.os_name,
                     classification="safe-mechanical",

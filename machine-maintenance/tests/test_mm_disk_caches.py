@@ -9,6 +9,7 @@ evidence tag, ``XDG_CACHE_HOME`` respect, and blocked-on-probe-failure.
 
 from __future__ import annotations
 
+import shlex
 from collections.abc import Callable
 from pathlib import PurePosixPath
 
@@ -133,6 +134,56 @@ def test_new_unix_cache_kind_over_threshold_emits_a_finding(kind: str) -> None:
     assert finding.reclaim_bytes == size
     assert finding.action_on_approval
     assert f"source: {source}" in finding.evidence
+
+
+def _assert_glob_stays_inside(action: str, directory: str) -> None:
+    """Prove the trailing star is the only unquoted glob and sits under ``directory``.
+
+    ``shlex.split`` drops quoting, so it cannot tell a quoted star from a bare one.
+    Stripping the final ``/*`` must leave a complete, balanced command whose one
+    path word is the exact directory: if the star were inside quotes the strip
+    would leave an unterminated quote and ``shlex.split`` would raise.
+    """
+    assert action.endswith("/*")
+    assert shlex.split(action[:-2]) == ["rm", "-rf", directory]
+    assert action == f"rm -rf {shlex.quote(directory)}/*"
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "cache_pnpm_http",
+        "cache_sublime_index",
+        "cache_nvidia_glcache",
+        "cache_puppeteer",
+    ],
+)
+def test_cache_removal_suggestion_round_trips_special_path_issue_159(
+    kind: str,
+) -> None:
+    environment, target, _source, _exists_cache = _setup(kind)
+    special_target = f"{target} $dollar `touch injected` \"double' single"
+    environment_override = NEW_SINGLE_KINDS[kind][0]
+    if environment_override is not None:
+        environment.variables[environment_override] = special_target
+    else:
+        special_cache_root = str(HOME / "xdg $dollar `touch injected` \"double' single")
+        environment.variables["XDG_CACHE_HOME"] = special_cache_root
+        special_target = str(PurePosixPath(special_cache_root) / "sublime-text/Index")
+    spec = disk.CACHE_SPECS[kind]
+
+    result = disk.run(
+        environment,
+        runner=_fail_runner,
+        measure=_measure_only(special_target, spec.threshold + 1),
+        directory_exists=_exists(special_target),
+    )
+    finding = next(item for item in result.findings if item.kind == kind)
+
+    if kind == "cache_nvidia_glcache":
+        _assert_glob_stays_inside(finding.action_on_approval, special_target)
+    else:
+        assert shlex.split(finding.action_on_approval) == ["rm", "-rf", special_target]
 
 
 @pytest.mark.parametrize("kind", sorted(NEW_SINGLE_KINDS))
@@ -315,6 +366,35 @@ def test_browser_cache_subdir_emits_one_finding_per_audited_leaf(
     assert all(str(profile / "Cookies") not in f.path for f in browser)
 
 
+def test_browser_removal_suggestion_round_trips_special_path_issue_159(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    home = PurePosixPath("/model/home $dollar `touch injected` \"double' single")
+    root = home / "google-chrome"
+    profile = root / "Default"
+    leaf = profile / "Cache"
+    monkeypatch.setattr(
+        disk, "_profile_names", lambda path: ["Default"] if path == str(root) else []
+    )
+    environment = locations.Environment(
+        os_name="linux",
+        home=str(home),
+        variables={"HOME": str(home), "XDG_CACHE_HOME": str(home), "PATH": ""},
+    )
+
+    result = disk.run(
+        environment,
+        runner=_fail_runner,
+        measure=_measure_only(str(leaf), 250 * 1024 * 1024),
+        directory_exists=_exists(root, leaf),
+    )
+    finding = next(
+        item for item in result.findings if item.kind == "browser_cache_subdir"
+    )
+
+    assert shlex.split(finding.action_on_approval) == ["rm", "-rf", str(leaf)]
+
+
 def test_browser_cache_subdir_below_the_total_threshold_emits_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -336,6 +416,26 @@ def test_browser_cache_subdir_below_the_total_threshold_emits_nothing(
         environment, runner=_fail_runner, measure=measure, directory_exists=exists
     )
     assert not [f for f in result.findings if f.kind == "browser_cache_subdir"]
+
+
+def test_xcode_removal_suggestion_round_trips_special_path_issue_159() -> None:
+    home = PurePosixPath("/model/home $dollar `touch injected` \"double' single")
+    derived = home / "Library/Developer/Xcode/DerivedData"
+    environment = locations.Environment(
+        os_name="macos", home=str(home), variables={"HOME": str(home), "PATH": ""}
+    )
+
+    result = disk.run(
+        environment,
+        runner=_fail_runner,
+        measure=_measure_only(str(derived), disk.XCODE_DERIVEDDATA_THRESHOLD + 1),
+        directory_exists=_exists(derived),
+    )
+    finding = next(
+        item for item in result.findings if item.kind == "cache_xcode_deriveddata"
+    )
+
+    _assert_glob_stays_inside(finding.action_on_approval, str(derived))
 
 
 def _unity_hub(
