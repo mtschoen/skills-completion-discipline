@@ -16,6 +16,13 @@ Use when the user says /wrap, "wrap up", "close out this session", "finish the s
 - In Claude Code, the owner requests a fresh-session chain, the soft 250K wrap nudge has fired and the current ask or plan task reaches a natural stopping point, or the 300K nudge says to wrap now. See "Chain mode" below.
 - In Claude Code, the `wrap` mod's idle check runs `/wrap --fast` on the owner's behalf when the session has sat idle near the prompt-cache cliff. That run is the owner's standing ask, configured once; treat it exactly like a typed `/wrap --fast`.
 
+## Long waits
+
+Deferring the idle wrap to wait is fine when the wait will end, and the work can continue, before the idle check's last attempt: three attempts at the defaults, roughly two and a half hours of idleness in total (three times `idleMinutes`, 50). A wait that will outlast the attempts is not deferred at all, and the session never answers the idle check with "still waiting" for it, because declining every attempt leaves the session idle past the prompt-cache lifetime, so the next turn pays to rebuild the cache. When the only work left is gated on something that far away (a nightly run, a scheduled job, a timed window), do one of these at the first idle check, or sooner once the gate is known; do not start a multi-hour background wait in the first place:
+
+- **Wrap with a handoff.** Run a regular wrap. The handoff's first next step names the gate and the earliest time to resume, and the closing summary tells the owner when to resume, as a local date and time.
+- **Schedule the successor.** Where the harness offers a cron or scheduled task, schedule the next session to start by itself at that time, record how in the handoff, and say so in the summary.
+
 ## When NOT to use
 
 - User is exiting quickly to restart the session, reboot the machine, or context-switch. Some exits are quick exits; those are not wraps.

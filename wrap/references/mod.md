@@ -22,7 +22,14 @@ Triggers on a session that sat idle. It never wraps a session that is not intera
   default prompt asks the model to decide: if the last turn ended while
   waiting on something (a background command, a subagent, a CI run, an
   announced next step), pick up where it left off and do not wrap; only when
-  nothing is in progress run `/wrap --fast`. Either way the turn runs in the
+  nothing is in progress run `/wrap --fast`. A wait is worth deferring the wrap
+  for only when it ends, and the work can continue, before the last attempt
+  (three attempts at the defaults, three times the idle threshold, about two
+  and a half hours of idleness in total). A longer wait is not in progress:
+  declining every attempt leaves the session idle past the prompt-cache
+  lifetime, so the next turn pays to rebuild the cache; the session wraps with
+  a handoff that says when to resume, or schedules the successor, at the first
+  idle check, instead of resuming. Either way the turn runs in the
   same session with the whole conversation still in context and still on the
   one-hour prompt cache.
 - Knows which way the model went by watching for the `wrap` skill expanding

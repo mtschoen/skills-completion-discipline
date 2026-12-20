@@ -19,6 +19,7 @@ const DEFAULT_PROMPT = [
   'a background command or subagent you were waiting on, a CI run, deploy or other external process',
   'you said you would check back on, or a next step you announced and had not started.',
   'If so, pick up exactly where you left off and finish it; do not wrap, and do not ask whether to continue.',
+  'A wait that will not end before the last attempt of this idle check (a nightly run, a scheduled job hours away) does not count as being in the middle of something, because declining every attempt leaves the session idle past the prompt-cache lifetime: run /wrap --fast now, with a handoff that says when to resume, or schedule the successor.',
   'Only if nothing is in progress and nothing is left to do should you run /wrap --fast now.',
   'If this session has already been wrapped and nothing has happened since, reply with exactly this one line and stop: ' +
     ALREADY_WRAPPED_REPLY,

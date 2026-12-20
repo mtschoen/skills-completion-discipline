@@ -733,6 +733,15 @@ test('a background task notification in an unwrapped session still counts as act
   expect(submitted.filter((text) => /Idle check/.test(text)).length).toBe(1)
 })
 
+test('the default idle prompt sends a wait that outlasts its last attempt to a handoff with a resume time', async ($, on) => {
+  const { clock, submitted } = await start($, on, { useDefaultPrompt: true })
+  await clock.advance(FIFTY_MINUTES)
+  expect(submitted.length).toBe(1)
+  expect(submitted[0]).toMatch(/will not end before the last attempt of this idle check/)
+  expect(submitted[0]).toMatch(/does not count as being in the middle of something/)
+  expect(submitted[0]).toMatch(/handoff that says when to resume/)
+})
+
 test('an already-wrapped reply to the idle check stands the check down instead of re-arming it', async ($, on) => {
   const { clock, submitted, statuses, logged } = await start($, on, { useDefaultPrompt: true })
   await clock.advance(FIFTY_MINUTES)

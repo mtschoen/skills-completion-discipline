@@ -8,7 +8,7 @@ The "interactive default" column is what an unmappable answer resolves to in a n
 
 | Phase | Interactive default | Fast-mode action |
 |-------|--------------------|------------------|
-| 0 - outstanding asks | ask f / w / d; default **w** (handoff) | **handoff**: externalize every unfinished ask to a memory entry or handoff plan; never exit early, never silently drop |
+| 0 - outstanding asks | ask f / w / d; default **w** (handoff) | **handoff**: externalize every unfinished ask to a memory entry or handoff plan; never exit early, never silently drop; when the only work left is gated on something that will not end before the idle check's last attempt (see `mod.md`), the handoff's first next step names the gate and the earliest resume time and the summary states that time as a local date and time |
 | 1 - scope | confirm repo list; default the detected list | use the detected list (recall + dirty-scan) as-is |
 | 2a - session memory | numbered list; default **save all** | write every drafted item automatically |
 | 2b - background processes | approve batch | harvest each one's output into memory first, then terminate |

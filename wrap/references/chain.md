@@ -194,7 +194,8 @@ Check the gates in order. The first one that fails ends the launch step: write t
 1. **Link budget.** `n+1` is no greater than `auto_through` (see Link budget). Reasons: `link budget`, `manual mode`.
 2. **Quota.** Take a fresh reading for the pool the successor's model draws from, using whatever quota surface the host has (a quota command, the status line's rate-limit data, or a limit or extra-usage warning seen in this session). A reading from session start is stale. When the pool is exhausted or the account is spending extra usage, choose another model whose pool has headroom if one suits the work and record the change; an owner ruling permits rerouting only within the model or harness it names. If no permitted option has headroom, do not launch. Reason: `quota` (add the reset time when known). When no reading is available, launch and say "quota unmeasured" in Phase 4.
 3. **Launcher.** The selected successor harness must be Claude Code, and this session must be able to open a new terminal window or a tmux session (see Launcher choice). For any other target, skip both the launcher and Claude confirmation. Reason: `no launcher`.
-4. **Confirmed start.** The launched successor is confirmed by its exact successor name, or by a session id this launch independently tied to it (see Confirmation and identity). Reasons: `launch failed`, or `launch denied` when a permission layer refused the launch command. Do not work around a denial.
+4. **Time gate.** The successor's first runnable step waits on something that will not end before the idle check's last attempt (a nightly run, a scheduled job, a timed window), so a session started now would only wait and then idle past the prompt-cache lifetime. Do not launch it. Either schedule the successor to start at the resume time, where the harness offers a cron or scheduled task, and record the schedule in the handoff's first next step; or print the launch command with the resume time as a local date and time. Reason: `time gate`. A link whose next step is time-gated wraps `status: continue` and never waits in the session. The handoff stays `launch: owner-started` with `session_id: null` until the successor starts, and the final lines follow the usual rules for a not-started launch.
+5. **Confirmed start.** The launched successor is confirmed by its exact successor name, or by a session id this launch independently tied to it (see Confirmation and identity). Reasons: `launch failed`, or `launch denied` when a permission layer refused the launch command. Do not work around a denial.
 
 ### Launcher choice
 
@@ -309,7 +310,7 @@ After a confirmed tmux launch:
 
 > `That was a chained /wrap. Link <n> is closed; <chain>-<n+1> is already running in tmux. Open it with the command above; do not start another.`
 
-After a printed command, whatever the reason (link budget, manual mode, quota, no launcher, a failed or denied launch):
+After a printed command, whatever the reason (link budget, manual mode, quota, no launcher, time gate, a failed or denied launch):
 
 > `That was a chained /wrap. Link <n> is closed; <chain>-<n+1> has NOT been started. Paste the command above to continue.`
 
