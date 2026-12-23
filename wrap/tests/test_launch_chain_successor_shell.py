@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 from test_launch_chain_successor import (
     CHAIN_REFERENCE_PATH,
+    SCRUBBED_ENV_VARS,
+    assert_scrubbed_env_log,
     find_posix_shell_executable,
     format_printed_launch_command,
 )
@@ -24,23 +26,16 @@ HARNESS = 'PATH="$(cd "$1" && pwd):$PATH"\nexport PATH\nshift\nexec bash "$@"\n'
 MOCK_CLAUDE = (
     "#!/bin/sh\n"
     'printf "%s\\n" "$@" > "$MOCK_ARGUMENT_LOG"\n'
-    'env | grep -E "^(NO_COLOR|FORCE_COLOR|CLAUDECODE|CLAUDE_PID|CLAUDE_CODE_)" '
-    '> "$MOCK_ENVIRONMENT_LOG" || true\n'
+    'env > "$MOCK_ENVIRONMENT_LOG"\n'
 )
 
-INHERITED_ENVIRONMENT = {
-    "NO_COLOR": "1",
-    "FORCE_COLOR": "0",
-    "CLAUDECODE": "1",
-    "CLAUDE_PID": "4242",
-    "CLAUDE_CODE_SESSION_ID": "parent-session-identifier",
-    "CLAUDE_CODE_CHILD_SESSION": "1",
-}
+INHERITED_ENVIRONMENT = SCRUBBED_ENV_VARS
 
 
 def run_launcher(
     temporary_root: Path,
     arguments: list[str],
+    extra_env: dict[str, str] | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
     shell_executable = find_posix_shell_executable()
     if not shell_executable:
@@ -57,6 +52,8 @@ def run_launcher(
 
     environment = os.environ.copy()
     environment.update(INHERITED_ENVIRONMENT)
+    if extra_env:
+        environment.update(extra_env)
     environment["MOCK_ARGUMENT_LOG"] = argument_log.as_posix()
     environment["MOCK_ENVIRONMENT_LOG"] = environment_log.as_posix()
 
@@ -112,7 +109,27 @@ def test_shell_launcher_scrubs_inherited_session_variables(tmp_path: Path) -> No
     )
 
     assert completed_process.returncode == 0, completed_process.stderr
-    assert environment_log.read_text(encoding="utf-8").strip() == ""
+    assert_scrubbed_env_log(environment_log)
+
+
+def test_shell_launcher_aborts_when_scrub_leaves_inherited_variable(
+    tmp_path: Path,
+) -> None:
+    prompt_file = tmp_path / "resume-prompt.txt"
+    prompt_file.write_text("continue the chain\n", encoding="utf-8", newline="\n")
+    bash_env = tmp_path / "shadow_unset.sh"
+    bash_env.write_text("unset() { return 0; }\n", encoding="utf-8", newline="\n")
+
+    completed_process, argument_log, _ = run_launcher(
+        tmp_path,
+        ["settle-and-cure-3", "opus", "auto", prompt_file.as_posix()],
+        extra_env={"BASH_ENV": bash_env.as_posix()},
+    )
+
+    assert completed_process.returncode != 0
+    assert "NO_COLOR" in completed_process.stderr
+    assert "CLAUDE_CODE_CHILD_SESSION" in completed_process.stderr
+    assert not argument_log.exists(), "claude must not be invoked after failed scrub"
 
 
 @pytest.mark.parametrize(
@@ -337,3 +354,53 @@ def test_printed_command_carries_resolved_successor_permission_mode(
         expected_mode,
         collapsed_prompt,
     ]
+
+
+def iter_fenced_blocks_with_headings(markdown_text: str) -> list[tuple[str, str]]:
+    blocks, heading, fence = [], "", None
+    for line in markdown_text.splitlines():
+        if line.strip().startswith("```"):
+            if fence is not None:
+                blocks.append((heading, "\n".join(fence)))
+                fence = None
+            else:
+                fence = []
+        elif fence is not None:
+            fence.append(line)
+        elif re.match(r"^#{1,6}\s+", line):
+            heading = line.strip()
+    return blocks
+
+
+def test_skill_and_chain_docs_enforce_scrubbed_launcher_and_symptoms() -> None:
+    for doc_path in (SKILL_PATH, CHAIN_REFERENCE_PATH):
+        doc_text = doc_path.read_text(encoding="utf-8")
+        for heading, block in iter_fenced_blocks_with_headings(doc_text):
+            if re.search(r"\b(wt\.exe|Start-Process|tmux new-session)\b", block):
+                assert (
+                    "launch-chain-successor.ps1" in block
+                    or "launch-chain-successor.sh" in block
+                ), f"{doc_path.name} ({heading}) launches window/tmux without script"
+                assert not re.search(r"(?:^|\s)claude\s", block, re.MULTILINE), (
+                    f"{doc_path.name} ({heading}) invokes bare claude in launcher block"
+                )
+            elif re.search(r"(?:^|\s)claude\s+-n\b", block, re.MULTILINE):
+                assert heading == "### Printed command", (
+                    f"{doc_path.name} ({heading}) invokes claude outside Printed command"
+                )
+
+    skill_text = " ".join(SKILL_PATH.read_text(encoding="utf-8").split())
+    assert "outside chain mode" in skill_text.lower()
+    assert "scripts/launch-chain-successor.ps1" in skill_text
+    assert "scripts/launch-chain-successor.sh" in skill_text
+    assert "printed owner command" in skill_text.lower()
+    assert "bare `claude`" in skill_text
+
+    chain_text = " ".join(CHAIN_REFERENCE_PATH.read_text(encoding="utf-8").split())
+    assert "NO_COLOR" in chain_text
+    assert "FORCE_COLOR" in chain_text
+    assert "CLAUDE_CODE_CHILD_SESSION" in chain_text
+    assert "CLAUDE_CODE_SESSION_ID" in chain_text
+    assert ".jsonl" in chain_text
+    assert "transcript" in chain_text.lower()
+    assert "assert" in chain_text.lower()

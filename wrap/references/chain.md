@@ -254,9 +254,9 @@ The prompt is read from the prompt file above, because Windows Terminal splits i
 wt.exe -w new -d "<this session's working directory>" pwsh -NoExit -File "<wrap skill directory>\scripts\launch-chain-successor.ps1" -Name "<chain>-<n+1>" -Model <successor model> -PermissionMode <successor mode> -PromptFile "<absolute prompt file path>"
 ```
 
-`scripts/launch-chain-successor.ps1` removes the variables the window inherits from the tool call (`NO_COLOR`, `CLAUDECODE`, `CLAUDE_PID`, every `CLAUDE_CODE_*`) and then runs `claude -n <name> --model <model> --permission-mode <mode> <prompt>`. Never start `claude` in the new window without that scrub.
+`scripts/launch-chain-successor.ps1` removes the variables the window inherits from the tool call (`NO_COLOR`, `FORCE_COLOR`, `CLAUDECODE`, `CLAUDE_PID`, every `CLAUDE_CODE_*`), asserts none of those variables remain before invoking `claude`, and then runs `claude -n <name> --model <model> --permission-mode <mode> <prompt>`. That scrub prevents both the no-colors symptom (`NO_COLOR=1`) and the missing-transcript / identity symptom (inherited `CLAUDE_CODE_CHILD_SESSION` / `CLAUDE_CODE_SESSION_ID` disabling `.jsonl` transcript saving and breaking session registration). Never start `claude` in a new window without that scrub; this rule applies to any Claude Code successor launch, in chain mode or outside it.
 
-On another desktop, open the host's terminal emulator in this session's working directory running `bash "<wrap skill directory>/scripts/launch-chain-successor.sh" "<chain>-<n+1>" <successor model> <successor mode> "<absolute prompt file path>"`, which does the same scrub. Use a terminal command only when it is known to work on that host; otherwise use tmux.
+On another desktop, open the host's terminal emulator in this session's working directory running `bash "<wrap skill directory>/scripts/launch-chain-successor.sh" "<chain>-<n+1>" <successor model> <successor mode> "<absolute prompt file path>"`, which performs the same scrub and pre-exec assertion. Use a terminal command only when it is known to work on that host; otherwise use tmux.
 
 ### tmux session
 
@@ -274,7 +274,7 @@ List the running sessions with `claude agents --json` before the launch and agai
 
 This session's own full id (for the handoff's `session_id` field) is in the `CLAUDE_CODE_SESSION_ID` environment variable of any Bash or PowerShell tool call.
 
-Observed on Windows (host chonkers, 2026-10-06): a window opened with `wt.exe -w new ... pwsh -NoExit -Command "claude ..."` and no scrub rendered without colors, because `NO_COLOR=1` was inherited. The same window opened through `launch-chain-successor.ps1` rendered in color, and `claude agents --json` listed it within 20 seconds with kind `interactive`, its name and its own full session id.
+Observed on Windows (host chonkers, 2026-10-06 and 2026-10-22): a window opened with `wt.exe -w new ... pwsh -NoExit -Command "claude ..."` or raw `wt.exe ... claude` without scrubbing inherited `NO_COLOR=1` and `CLAUDE_CODE_CHILD_SESSION=1`, rendered without colors, and wrote no `.jsonl` transcript. The same window opened through `launch-chain-successor.ps1` rendered in color, wrote its own transcript, and `claude agents --json` listed it within 20 seconds with kind `interactive`, its name and its own full session id.
 
 **Other harnesses (codex, opencode).** Neither has a detached interactive launcher, so the successor is a headless re-invocation that receives the resume prompt. Print one line in the same shape as the Claude Code line, with `<quoted resume prompt>` built exactly as above and run from this session's working directory:
 

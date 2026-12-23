@@ -296,6 +296,116 @@ def test_launch_chain_successor_requires_model() -> None:
         )
 
 
+SCRUBBED_ENV_VARS = {
+    "NO_COLOR": "1",
+    "FORCE_COLOR": "0",
+    "CLAUDECODE": "1",
+    "CLAUDE_PID": "4242",
+    "CLAUDE_CODE_SESSION_ID": "parent-id",
+    "CLAUDE_CODE_CHILD_SESSION": "1",
+    "CLAUDE_CODE_MESSAGING_PORT": "9999",
+    "WRAP_TEST_PRESERVED_VAR": "keep-me",
+}
+SCRUBBED_EXACT_NAMES = frozenset(
+    {"NO_COLOR", "FORCE_COLOR", "CLAUDECODE", "CLAUDE_PID"}
+)
+
+
+def assert_scrubbed_env_log(
+    environment_log: Path, *, case_insensitive: bool = False
+) -> None:
+    env_map = dict(
+        line.split("=", 1)
+        for line in environment_log.read_text(encoding="utf-8").splitlines()
+        if "=" in line
+    )
+    norm = {k.upper() if case_insensitive else k: v for k, v in env_map.items()}
+    leaked = [
+        k for k in norm if k in SCRUBBED_EXACT_NAMES or k.startswith("CLAUDE_CODE_")
+    ]
+    assert leaked == [], f"Inherited env vars leaked to claude: {leaked}"
+    assert norm.get("WRAP_TEST_PRESERVED_VAR") == "keep-me"
+
+
+def _run_ps_scrub_test(
+    tmp_path: Path, *, shadow_remove_item: bool
+) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
+    pwsh = find_powershell_executable()
+    if not pwsh:
+        pytest.skip("PowerShell executable (pwsh) not found on system")
+    script = (
+        Path(__file__).parents[1] / "scripts" / "launch-chain-successor.ps1"
+    ).resolve()
+    mock_bin = tmp_path / "bin"
+    mock_bin.mkdir()
+    inv_log, env_log = tmp_path / "invoked_arguments.txt", tmp_path / "environment.txt"
+    write_mock_claude_executable(mock_bin, inv_log, env_log)
+    prompt_file = tmp_path / "resume-prompt.txt"
+    prompt_file.write_text("Standard continuation prompt text", encoding="utf-8")
+    env = {
+        **os.environ,
+        **SCRUBBED_ENV_VARS,
+        "PATH": os.pathsep.join(
+            [str(mock_bin), *get_safe_child_path_directories(pwsh)]
+        ),
+    }
+    if shadow_remove_item:
+        cmd = (
+            "function Remove-Item { param([Parameter(ValueFromRemainingArguments)]$a) }; "
+            f"& {quote_powershell_argument(str(script))} "
+            "-Name 'chain-successor-test' -Model 'claude-fable-5-1' "
+            f"-PermissionMode 'auto' -PromptFile {quote_powershell_argument(str(prompt_file))}"
+        )
+        argv = [pwsh, "-NoProfile", "-Command", cmd]
+    else:
+        argv = [
+            pwsh,
+            "-NoProfile",
+            "-File",
+            str(script),
+            "-Name",
+            "chain-successor-test",
+            "-Model",
+            "claude-fable-5-1",
+            "-PermissionMode",
+            "auto",
+            "-PromptFile",
+            str(prompt_file),
+        ]
+    return (
+        subprocess.run(argv, env=env, capture_output=True, text=True, check=False),
+        inv_log,
+        env_log,
+    )
+
+
+def test_powershell_launcher_scrubs_inherited_env_and_preserves_unrelated(
+    tmp_path: Path,
+) -> None:
+    completed, inv_log, env_log = _run_ps_scrub_test(tmp_path, shadow_remove_item=False)
+    assert completed.returncode == 0, completed.stderr
+    assert inv_log.read_text(encoding="utf-8").splitlines() == [
+        "-n",
+        "chain-successor-test",
+        "--model",
+        "claude-fable-5-1",
+        "--permission-mode",
+        "auto",
+        "Standard continuation prompt text",
+    ]
+    assert_scrubbed_env_log(env_log, case_insensitive=True)
+
+
+def test_powershell_launcher_aborts_when_scrub_leaves_inherited_variable(
+    tmp_path: Path,
+) -> None:
+    completed, inv_log, _ = _run_ps_scrub_test(tmp_path, shadow_remove_item=True)
+    assert completed.returncode != 0
+    assert "NO_COLOR" in completed.stderr
+    assert "CLAUDE_CODE_CHILD_SESSION" in completed.stderr
+    assert not inv_log.exists(), "claude must not be invoked after failed scrub"
+
+
 RESUME_PROMPT_TEMPLATE = (
     "You are link {next_link} of session chain {chain_name}. Before anything else, read the "
     "handoff {handoff_path} in full, then continue from its section Next steps, "
@@ -344,13 +454,16 @@ RESUME_PROMPT_TEMPLATE = (
 def write_mock_claude_executable(
     mock_binary_directory: Path,
     invocation_log: Path,
+    environment_log: Path | None = None,
 ) -> None:
     if os.name == "nt":
+        env_capture = f'set >"{environment_log}"\r\n' if environment_log else ""
         mock_claude_command_script = mock_binary_directory / "claude.cmd"
         mock_claude_command_script.write_text(
             "@echo off\r\n"
             "chcp 65001 >nul\r\n"
             "setlocal DisableDelayedExpansion\r\n"
+            f"{env_capture}"
             ":loop\r\n"
             'if "%~1"=="" goto done\r\n'
             'set "ARGUMENT=%~1"\r\n'
@@ -368,9 +481,10 @@ def write_mock_claude_executable(
             encoding="utf-8",
         )
     else:
+        env_capture = f'env > "{environment_log}"\n' if environment_log else ""
         mock_claude_shell_script = mock_binary_directory / "claude"
         mock_claude_shell_script.write_text(
-            f'#!/bin/sh\nprintf "%s\\n" "$@" > "{invocation_log}"\n',
+            f'#!/bin/sh\n{env_capture}printf "%s\\n" "$@" > "{invocation_log}"\n',
             encoding="utf-8",
         )
         mock_claude_shell_script.chmod(0o755)

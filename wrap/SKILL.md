@@ -90,6 +90,8 @@ Run the normal phases and write the handoff using `references/chain.md` in full.
 
 Every chain handoff records `attendance`. When the owner has said in this link that they are leaving or not to wait (or the predecessor was unattended and the owner has not spoken since), the handoff says `unattended`. The successor then asks no questions, takes conventional defaults on reversible choices, and parks irreversible steps. Attendance never decides how the successor is started. `references/chain.md` "Attendance" has the rules.
 
+Outside chain mode as well (for example when asked to start the next session after a regular wrap or handoff), any Claude Code successor session must be started only via the printed owner command or `scripts/launch-chain-successor.ps1` / `scripts/launch-chain-successor.sh` - never a bare `claude` command from a tool shell (such as `Start-Process wt.exe ... claude` or `wt.exe ... claude`), because a tool shell inherits `NO_COLOR=1`, `CLAUDECODE=1`, `CLAUDE_PID`, and `CLAUDE_CODE_*` (causing missing colors and missing `.jsonl` transcripts).
+
 Report the launch state and matching sentinel as specified in Phase 4.
 
 ## Procedure
@@ -329,4 +331,4 @@ The three sentinels are distinct on purpose: the "go ahead and close" line is th
 User-facing diagnostic utilities shipped alongside the skill, scanning the agent's session transcripts, overridable via the `AGENTS_SESSIONS_DIR` env var. Not invoked during the wrap procedure itself.
 
 - `scripts/find-unwrapped.sh` (bash) and `scripts/find-unwrapped.ps1` (PowerShell) - list recent agent sessions that did NOT end with `/wrap`, for recovering after a crash or a culled agent process. Run with `--help` (bash) or `Get-Help` (PS) for the default filters and how to override them.
-- `scripts/launch-chain-successor.ps1` and `scripts/launch-chain-successor.sh` - run in the new terminal window or tmux session chain mode opens: clear the inherited Claude Code and color variables, then start the successor with its chosen model and permission mode (`auto` for an unattended successor, else the launching session's mode) from a prompt file.
+- `scripts/launch-chain-successor.ps1` and `scripts/launch-chain-successor.sh` - run in any new terminal window or tmux session launching a Claude Code successor (in chain mode or outside it): clear the inherited Claude Code and color variables, assert none remain before invoking `claude`, then start the successor with its chosen model and permission mode (`auto` for an unattended successor, else the launching session's mode) from a prompt file.

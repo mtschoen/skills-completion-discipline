@@ -41,12 +41,33 @@ if [ -z "${prompt//[[:space:]]/}" ]; then
 	exit 1
 fi
 
-while IFS= read -r variable_name; do
-	case "$variable_name" in
+is_inherited_session_var() {
+	case "$1" in
 	CLAUDE_CODE_* | CLAUDECODE | CLAUDE_PID | NO_COLOR | FORCE_COLOR)
-		unset "$variable_name"
+		return 0
+		;;
+	*)
+		return 1
 		;;
 	esac
+}
+
+while IFS= read -r variable_name; do
+	if is_inherited_session_var "$variable_name"; then
+		unset "$variable_name"
+	fi
 done < <(compgen -e)
+
+remaining_variables=()
+while IFS= read -r variable_name; do
+	if is_inherited_session_var "$variable_name"; then
+		remaining_variables+=("$variable_name")
+	fi
+done < <(compgen -e)
+
+if [ "${#remaining_variables[@]}" -gt 0 ]; then
+	echo "Failed to scrub inherited session environment variable(s) before launching claude: ${remaining_variables[*]}" >&2
+	exit 1
+fi
 
 exec claude -n "$successor_name" --model "$successor_model" --permission-mode "$permission_mode" "$prompt"

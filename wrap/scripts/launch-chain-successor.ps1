@@ -8,8 +8,8 @@
     with the chosen model and permission mode and the resume prompt read from a file.
 
     The scrub is required. A tool call's environment carries NO_COLOR=1 (the successor would render
-    without colors) and the launching session's CLAUDE_CODE_* identity (the successor would not register
-    under its own name in `claude agents`).
+    without colors) and the launching session's CLAUDE_CODE_* identity (the successor would write no
+    .jsonl transcript and would not register under its own name in `claude agents`).
 
 .PARAMETER Name
     Session name for the successor (`claude -n`).
@@ -34,13 +34,22 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $inheritedNames = 'CLAUDECODE', 'CLAUDE_PID', 'NO_COLOR', 'FORCE_COLOR'
-Get-ChildItem env: |
-    Where-Object { $_.Name -like 'CLAUDE_CODE_*' -or $_.Name -in $inheritedNames } |
-    ForEach-Object { Remove-Item "env:$($_.Name)" }
+function Get-InheritedSessionVariables {
+    Get-ChildItem env: |
+        Where-Object { $_.Name -like 'CLAUDE_CODE_*' -or $_.Name -in $inheritedNames }
+}
+
+Get-InheritedSessionVariables |
+    ForEach-Object { Remove-Item -LiteralPath "env:$($_.Name)" }
 
 $prompt = Get-Content -LiteralPath $PromptFile -Raw -ErrorAction Stop
 if ([string]::IsNullOrWhiteSpace($prompt)) {
     throw "Resume prompt file '$PromptFile' is empty or contains only whitespace."
+}
+
+$remaining = @(Get-InheritedSessionVariables | Select-Object -ExpandProperty Name | Sort-Object)
+if ($remaining.Count -gt 0) {
+    throw "Failed to scrub inherited session environment variable(s) before launching claude: $($remaining -join ', ')"
 }
 
 claude -n $Name --model $Model --permission-mode $PermissionMode $prompt
