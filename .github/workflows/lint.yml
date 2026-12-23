@@ -134,8 +134,7 @@ jobs:
   mod:
     # The wrap mod's own suite (wrap/tests/mod/*.test.ts) runs under the Claude
     # Code CLI, not pytest. GitHub-hosted runners install the CLI at the pin in
-    # ci/github-hosted-claude.sh; a fleet runner uses the one its image carries
-    # and, until the image has one, reports the checks as not run (issue 135).
+    # ci/github-hosted-claude.sh; a fleet runner uses the one its image carries.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

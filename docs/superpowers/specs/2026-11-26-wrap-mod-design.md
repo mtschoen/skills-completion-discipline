@@ -280,8 +280,8 @@ iterating on PR 78 when this was written, so that job is cancelled first.
   reload; the exit reminder's decision for wrapped, unwrapped, no-turn,
   non-interactive and `clear` sessions, asserted at the `$.process.run`
   boundary with a stub.
-- `claude plugin validate wrap` and `claude plugin test wrap` run locally and their
-  counts go in the pull request: the fleet runners carry no Claude Code binary.
+- `claude plugin validate wrap` and `claude plugin test wrap` run in the
+  `lint / mod` CI job (`ci/mod-tests.sh`), which fails without the CLI.
 - Live, once per platform: the tmux run used for the spike (start an
   interactive session with the mod, run one turn, `/exit`, read the pane) for
   the exit line, and a short-threshold run (`WRAP_MOD_NUDGE_TOKENS` set low) for
