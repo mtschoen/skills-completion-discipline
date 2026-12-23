@@ -1,7 +1,7 @@
 // Kept together so lifecycle race cases share the same mock-clock hook harness.
 import { expect, test } from 'claude-code/testing'
 
-import { start, startTurn, completeTurn, runWrapSkill, holdPoint, TICK_MS, FIFTY_MINUTES, TEN_MINUTES, ONE_MESSAGE, WRAP_COMMAND } from './harness'
+import { start, startTurn, completeTurn, completeWrapTurn, runWrapSkill, holdPoint, TICK_MS, FIFTY_MINUTES, TEN_MINUTES, ONE_MESSAGE, WRAP_COMMAND } from './harness'
 
 for (const tc of [
   { id: 'baseline' },
@@ -634,10 +634,10 @@ test('a manual wrap on the main loop counts as done, so idle stretches stop prom
   expect(submitted.length).toBe(1)
   await completeTurn($)
 
-  // The owner asked for /wrap and the turn completed: the session is now done
+  // The owner asked for /wrap and it ran to its end: the session is now done
   const statusesBeforeManualWrap = statuses.length
   await runWrapSkill($)
-  await completeTurn($)
+  await completeWrapTurn($)
   for (let stretch = 0; stretch < 3; stretch++) {
     await clock.advance(FIFTY_MINUTES)
   }
@@ -650,10 +650,28 @@ test('a manual wrap on the main loop counts as done, so idle stretches stop prom
   expect((await $.session.compact({ trigger: 'auto', messages: ONE_MESSAGE })).skip).toBeDefined()
 })
 
+// The model may load the skill mid-task only to read the procedure: the
+// expansion alone is not a finished wrap, only the closing sentinel is.
+for (const [label, answer] of [
+  ['with no closing sentinel', 'Waiting on the lint run; I will report when it ends.'],
+  ['with the interrupted sentinel', 'Cancelled.\n\nThat was an interrupted /wrap. The session is NOT in a clean wrap state.'],
+] as const) {
+  test('a turn that loads the wrap skill and ends ' + label + ' stays armed', async ($, on) => {
+    const { clock, submitted, stored } = await start($, on, { useDefaultPrompt: true })
+    await $.prompt.submit({ text: 'keep going', wait: false, origin: { kind: 'composer' } })
+    await runWrapSkill($)
+    await $.turn.complete({ turnId: 't1', answer, durationMs: 10, isAborted: false, reason: 'answer', usage: null })
+    expect((stored.get('session') as { isWrapDone: boolean }).isWrapDone).toBe(false)
+    expect(await $.session.compact({ trigger: 'auto', messages: ONE_MESSAGE })).toEqual({ messages: ONE_MESSAGE })
+    await clock.advance(FIFTY_MINUTES)
+    expect(submitted.filter((text) => /Idle check/.test(text)).length).toBe(1)
+  })
+}
+
 test('a real prompt after a manual wrap re-arms the idle check', async ($, on) => {
   const { clock, submitted } = await start($, on, { useDefaultPrompt: true })
   await runWrapSkill($)
-  await completeTurn($)
+  await completeWrapTurn($)
   await clock.advance(FIFTY_MINUTES * 2)
   expect(submitted).toEqual([])
 
@@ -667,7 +685,7 @@ test('a real prompt after a manual wrap re-arms the idle check', async ($, on) =
 test('a manual wrap by a subagent does not latch the done state', async ($, on) => {
   const { clock, submitted } = await start($, on, { useDefaultPrompt: true })
   await $.skill.prompt({ skill: 'wrap', text: 'wrap skill body', frontmatter: {}, source: 'userSettings', agentId: 'sub-1' })
-  await completeTurn($)
+  // No turn end: a pending manual wrap would hold the idle check off here
   await clock.advance(FIFTY_MINUTES)
   expect(submitted.length).toBe(1)
 })
@@ -680,7 +698,7 @@ test('a manual wrap whose skill delivery fails does not latch the done state', a
     },
   })
   await runWrapSkill($).catch(() => {})
-  await completeTurn($)
+  // No turn end: a pending manual wrap would hold the idle check off here
   await clock.advance(FIFTY_MINUTES)
   expect(submitted.length).toBe(1)
 })
@@ -693,7 +711,7 @@ test('a background task notification during or after a manual wrap does not forg
   await runWrapSkill($)
   // A background command the wrap was waiting on reports into the running turn
   await $.prompt.submit({ ...TASK_NOTIFICATION, turnId: 't1' })
-  await completeTurn($)
+  await completeWrapTurn($)
   expect(logged[logged.length - 1]).toMatch(/already wrapped/)
 
   // Another one lands after the wrap and gets a turn of its own
@@ -1029,7 +1047,7 @@ for (const wrapBy of ['idle', 'manual'] as const) {
         await read.isReached
       }
       if (ordering === 'held clock read') held.arm()
-      const turn = completeTurn($)
+      const turn = completeWrapTurn($)
       if (ordering === 'held clock read') await held.gate.isReached
       const ended = $.session.end(LEAVE)
       if (ordering === 'queued behind a reload') {
@@ -1201,7 +1219,7 @@ for (const via of ['prompt', 'command'] as const) {
     })
     await $.prompt.submit({ text: '/wrap', wait: false })
     await runWrapSkill($)
-    await completeTurn($)
+    await completeWrapTurn($)
     expect((stored.get('session') as { isWrapDone: boolean }).isWrapDone).toBe(true)
     await clock.advance(TEN_MINUTES)
     denied.arm()
@@ -1228,7 +1246,7 @@ for (const isWrapped of [false, true]) {
     if (isWrapped) {
       await $.prompt.submit({ text: '/wrap', wait: false })
       await runWrapSkill($)
-      await completeTurn($)
+      await completeWrapTurn($)
     }
     await clock.advance(FIFTY_FOUR_MINUTES)
     denied.arm()
@@ -1449,7 +1467,7 @@ test('a turn.start after session.end is ignored and does not affect the next ses
 test('a main-loop turn.start on a wrapped session keeps the session busy without clearing the wrap', async ($, on) => {
   const { clock, submitted } = await start($, on, { useDefaultPrompt: true })
   await runWrapSkill($)
-  await completeTurn($)
+  await completeWrapTurn($)
 
   // Standalone main-loop turn.start (e.g. engine prompt) marks the session busy
   await startTurn($, { turnId: 'engine-t1' })

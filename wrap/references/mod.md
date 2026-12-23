@@ -36,18 +36,16 @@ Triggers on a session that sat idle. It never wraps a session that is not intera
   during that turn. A turn that resumed work instead arms the mod again, so
   the next idle stretch prompts once more; resumes count against the same
   three-attempt cap as failed submissions, so a session cannot resume forever.
-- Treats a manual wrap as done: when the `wrap` skill expands on the main loop
-  outside the mod's own turn (the owner ran `/wrap`, or the model did) and that
-  turn completes without aborting, the session counts as wrapped and no idle
-  prompt fires until the owner's next prompt or command. It says so with one
-  dim transcript line and pins no status line, since nothing is wrong. A wrap
-  run by a subagent does not count.
-- Recognizes a wrap by its closing sentinel too: a main-loop turn whose answer
-  ends in the completed or a chained sentinel counts as wrapped, with or
-  without the skill expanding. Once the skill is in context the model wraps
-  again without loading it, so a second wrap in one session raises no skill
-  expansion. The interrupted sentinel, an aborted turn and a sentinel quoted
-  before the last line do not count.
+- Treats a manual wrap as done only when it finished: outside the mod's own
+  turn, a main-loop turn that completes without aborting and whose answer ends
+  in the completed or a chained closing sentinel counts as wrapped, and no
+  idle prompt fires until the owner's next prompt or command. It says so with
+  one dim transcript line and pins no status line, since nothing is wrong. A
+  wrap run by a subagent does not count.
+- The `wrap` skill expanding is neither needed nor enough for that. The model
+  may load it only to read the procedure, and once it is in context the model
+  wraps again without loading it. The interrupted sentinel, an aborted turn
+  and a sentinel quoted before the last line do not count.
 - Keeps a wrap through prompts that are not the owner: a background task
   notification, a subagent's hand-back, another session's message or another
   plugin's prompt, arriving while the wrap runs or after it finished, does not

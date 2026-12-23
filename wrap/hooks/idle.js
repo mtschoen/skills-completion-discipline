@@ -229,9 +229,10 @@ export async function onCommandRun($, e, next) {
 }
 
 // The wrap skill expanding on the main loop. During the mod's own turn, the
-// model chose to wrap rather than resume. Outside it, the owner (or the
-// model) is wrapping the session by hand: once that turn completes without
-// aborting, it reaches the same done state so the idle check stops re-firing.
+// model chose to wrap rather than resume. Outside it, a wrap may be under way
+// by hand, which holds off the idle check and the nudge until the turn ends.
+// The expansion alone does not finish it: the model may only be reading the
+// procedure, so done takes the closing sentinel (see settleTurnOutcome).
 export async function onSkillPrompt($, e, next) {
   if (!e.agentId && latch.ready) await whenStarted()
   const isMainLoop = !e.agentId && latch.isSessionActive && latch.isInteractive && !latch.isDisabled
@@ -323,14 +324,13 @@ function settleTurnOutcome($, e) {
       $.ui.status('idle check resumed unfinished work; it wraps on the next idle stretch')
     }
   } else if (latch.isManualWrapPending || endsWithClosingSentinel(e.answer)) {
-    // The wrap skill expanded during this turn, or the answer ends in the
-    // skill's closing sentinel: a wrap run from a skill already in context
-    // raises no skill.prompt, so the sentinel is its only evidence.
+    // Only the skill's closing sentinel says a manual wrap finished, whether
+    // or not the skill expanded during this turn.
     latch.isManualWrapPending = false
     if (e.isAborted) {
       latch.isWrapSubmitted = false
       latch.isWrapDone = false
-    } else if (latch.isSessionActive && latch.isInteractive && !latch.isDisabled) {
+    } else if (endsWithClosingSentinel(e.answer) && latch.isSessionActive && latch.isInteractive && !latch.isDisabled) {
       latch.isWrapSubmitted = true
       latch.isWrapDone = true
       latch.wrapAttempts = 0

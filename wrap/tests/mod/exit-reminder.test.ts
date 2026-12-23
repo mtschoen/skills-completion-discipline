@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { start, completeTurn, holdPoint } from './harness'
+import { start, completeTurn, completeWrapTurn, holdPoint } from './harness'
 
 const LEAVE = { reason: 'prompt_input_exit', sessionId: 'abc123', resume: { id: 'abc123' } } as const
 const LINE = 'wrap: this session ended without a wrap. To go back: claude --resume abc123, then /wrap'
@@ -23,7 +23,7 @@ test('says nothing when the session was wrapped', async ($, on) => {
   const { processRuns } = await start($, on)
   await $.prompt.submit({ text: '/wrap', wait: false })
   await $.skill.prompt({ skill: 'wrap', text: 'wrap body', args: '' })
-  await completeTurn($)
+  await completeWrapTurn($)
   await $.session.end(LEAVE)
   expect(processRuns).toEqual([])
 })
@@ -33,7 +33,7 @@ for (const command of ['exit', 'quit']) {
     const { processRuns } = await start($, on)
     await $.prompt.submit({ text: '/wrap', wait: false })
     await $.skill.prompt({ skill: 'wrap', text: 'wrap body', args: '' })
-    await completeTurn($)
+    await completeWrapTurn($)
     await $.command.run({ command, args: '' })
     await $.session.end(LEAVE)
     expect(processRuns).toEqual([])
@@ -44,7 +44,7 @@ test('speaks again when the owner prompted after the wrap', async ($, on) => {
   const { processRuns } = await start($, on)
   await $.prompt.submit({ text: '/wrap', wait: false })
   await $.skill.prompt({ skill: 'wrap', text: 'wrap body', args: '' })
-  await completeTurn($)
+  await completeWrapTurn($)
   await oneTurn($)
   await $.session.end(LEAVE)
   expect(processRuns.length).toBe(1)
@@ -106,7 +106,7 @@ for (const isWrapped of [false, true]) {
     if (isWrapped) {
       await $.prompt.submit({ text: '/wrap', wait: false })
       await $.skill.prompt({ skill: 'wrap', text: 'wrap body', args: '' })
-      await completeTurn($)
+      await completeWrapTurn($)
     } else {
       await oneTurn($)
     }
@@ -135,7 +135,7 @@ function completeTurnWith($, answer: string) {
 async function wrapBySkill($) {
   await $.prompt.submit({ text: '/wrap', wait: false, origin: { kind: 'composer' } })
   await $.skill.prompt({ skill: 'wrap', text: 'wrap body', args: '' })
-  await completeTurn($)
+  await completeWrapTurn($)
 }
 
 // The skill is already in context after the first wrap, so the model wraps
@@ -195,7 +195,7 @@ for (const [label, origin] of NOT_THE_OWNER) {
     await $.prompt.submit({ text: '/wrap', wait: false, origin: { kind: 'composer' } })
     await $.skill.prompt({ skill: 'wrap', text: 'wrap body', args: '' })
     await $.prompt.submit({ text: 'a report', wait: false, isMeta: true, origin, turnId: 't1' })
-    await completeTurn($)
+    await completeWrapTurn($)
     await $.prompt.submit({ text: 'another report', wait: false, isMeta: true, origin })
     await completeTurn($)
     await $.session.end(LEAVE)

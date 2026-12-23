@@ -1,6 +1,6 @@
 // What the wrap mod keeps through a reload, and the two "already wrapped" reply cases.
 import { expect, test } from 'claude-code/testing'
-import { start, startTurn, completeTurn, runWrapSkill, holdPoint, TICK_MS, FIFTY_MINUTES, TEN_MINUTES, ONE_MESSAGE, WRAP_COMMAND } from './harness'
+import { start, startTurn, completeTurn, completeWrapTurn, runWrapSkill, holdPoint, TICK_MS, FIFTY_MINUTES, TEN_MINUTES, ONE_MESSAGE, WRAP_COMMAND } from './harness'
 // The test's own copy of the latch module, apart from the one the mod loads:
 // the writer is driven directly with a hand-made `$`.
 import { latch as ownLatch, persist as ownPersist, whenStarted as ownWhenStarted } from '../../hooks/latch.js'
@@ -9,7 +9,7 @@ test('a manual wrap is written to session state', async ($, on) => {
   const { stored } = await start($, on)
   await $.prompt.submit({ text: '/wrap', wait: false })
   await runWrapSkill($)
-  await completeTurn($)
+  await completeWrapTurn($)
   expect(stored.get('session')).toEqual({
     isWrapDone: true,
     turnsCompleted: 1,

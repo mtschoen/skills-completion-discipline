@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { start, completeTurn, runWrapSkill, holdPoint, FIFTY_MINUTES } from './harness'
+import { start, completeTurn, completeWrapTurn, runWrapSkill, holdPoint, FIFTY_MINUTES } from './harness'
 
 const BIG = 260000
 
@@ -109,7 +109,7 @@ test('does not nudge after a wrap', async ($, on) => {
   await $.prompt.submit({ text: '/wrap', wait: false })
   await runWrapSkill($)
   tokens = BIG
-  await completeTurn($)
+  await completeWrapTurn($)
   await $.prompt.submit({
     text: '<task-notification>x</task-notification>',
     wait: false,
@@ -301,7 +301,7 @@ test('neither stage fires after a wrap', async ($, on) => {
   await $.prompt.submit({ text: '/wrap', wait: false })
   await runWrapSkill($)
   tokens = 260000
-  await completeTurn($)
+  await completeWrapTurn($)
   const notification = { text: '<task-notification>x</task-notification>', wait: false, isMeta: true, origin: { kind: 'task-notification' } }
   await $.prompt.submit(notification as any)
   tokens = 310000

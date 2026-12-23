@@ -181,6 +181,11 @@ export function completeTurn($) {
   return $.turn.complete({ turnId: 't1', answer: 'done', durationMs: 10, isAborted: false, reason: 'answer', usage: null })
 }
 
+// The turn a finished wrap ends: its last line is the closing sentinel
+export function completeWrapTurn($) {
+  return $.turn.complete({ turnId: 't1', answer: "Wrap summary.\n\nThat's a /wrap. Go ahead and close the session.", durationMs: 10, isAborted: false, reason: 'answer', usage: null })
+}
+
 export function runWrapSkill($) {
   return $.skill.prompt({ skill: 'wrap', text: 'wrap skill body', frontmatter: {}, source: 'userSettings' })
 }
