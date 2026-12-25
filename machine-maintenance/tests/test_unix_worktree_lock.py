@@ -273,7 +273,7 @@ def test_suggested_removal_acts_on_special_path_issue_159(
 
     generated = subprocess.run(
         [_tool("sh"), "-c", finding["action"]],
-        cwd=repository,
+        cwd=tmp_path,
         capture_output=True,
         text=True,
         check=False,

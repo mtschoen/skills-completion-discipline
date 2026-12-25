@@ -75,3 +75,30 @@ def test_prunable_suggestion_round_trips_special_path_issue_159(
         "worktree",
         "prune",
     ]
+
+
+def test_merged_clean_removal_names_the_parent_repository_issue_127(
+    tmp_path: Path,
+) -> None:
+    repository = "/srv/my $project"
+    worktree = "/srv/my $project-worktrees/merged $tree"
+    listing = f"worktree {repository}\nHEAD head\n\nworktree {worktree}\nHEAD head\n"
+
+    def runner(argv, *, timeout=15.0, env=None, cwd=None) -> ProcResult:
+        if "status" in argv:
+            return ProcResult(argv=tuple(argv), exit_code=0, stdout="")
+        if "list" in argv:
+            return ProcResult(argv=tuple(argv), exit_code=0, stdout=listing)
+        return _successful_runner(argv, timeout=timeout, env=env, cwd=cwd)
+
+    finding = repos._worktree_findings(
+        runner,
+        locations.Environment(os_name="linux", home=str(tmp_path), variables={}),
+        worktree,
+        "",
+    )[0]
+
+    assert finding.action_on_approval == (
+        "git -C '/srv/my $project' worktree remove --force "
+        "'/srv/my $project-worktrees/merged $tree'"
+    )

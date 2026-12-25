@@ -65,6 +65,19 @@ def _is_merged_ancestor(
     return result.ok
 
 
+def _parent_repository(
+    runner: Callable[..., ProcResult],
+    environment: locations.Environment,
+    worktree: str,
+) -> str:
+    """The main working tree Git lists first, or "" when Git cannot name it."""
+    result = _git(runner, environment, worktree, "worktree", "list", "--porcelain")
+    first_line = result.stdout.partition("\n")[0]
+    if not result.ok or not first_line.startswith("worktree "):
+        return ""
+    return first_line.removeprefix("worktree ")
+
+
 def _child_dirs(root: str) -> list[str]:
     try:
         names = os.listdir(root)
@@ -124,7 +137,10 @@ def _worktree_findings(
                 classification="needs-judgment",
             )
         ]
+    repository = ""
     if dirty == 0 and _is_merged_ancestor(runner, environment, worktree):
+        repository = _parent_repository(runner, environment, worktree)
+    if repository:
         return [
             Finding(
                 kind="worktree_merged_clean",
@@ -137,7 +153,10 @@ def _worktree_findings(
                     "Single --force keeps Git's lock check if the worktree is "
                     "locked after this audit"
                 ),
-                action_on_approval=f"git worktree remove --force {shlex.quote(worktree)}",
+                action_on_approval=(
+                    f"git -C {shlex.quote(repository)} "
+                    f"worktree remove --force {shlex.quote(worktree)}"
+                ),
                 section=SECTION,
                 os=os_name,
                 classification="safe-mechanical",
