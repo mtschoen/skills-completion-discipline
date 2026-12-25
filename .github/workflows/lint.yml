@@ -18,11 +18,7 @@ jobs:
           globs: '**/*.md'
 
   python:
-    # Each skill below owns its own ruff+pytest gate, run from its own
-    # directory. evals/scenarios seed trees carry their own tests/ packages
-    # (several share the module name `tests`), so pytest collection ignores
-    # evals/scenarios while ruff still lints it - the harness itself has no
-    # unit tests yet, hence tolerating pytest's exit 5 (no tests collected).
+    # Each skill below owns its own Ruff scope, run from its own directory.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -51,43 +47,21 @@ jobs:
         run: |
           ruff check evals/
           ruff format --check evals/
-      - name: docs-update pytest (allow exit 5 = no tests yet)
-        working-directory: docs-update
-        run: |
-          set +e
-          pytest evals/ --ignore=evals/scenarios
-          rc=$?
-          if [ $rc -eq 0 ] || [ $rc -eq 5 ]; then exit 0; fi
-          exit $rc
       - name: escalate-over-shortcut
         working-directory: escalate-over-shortcut
         run: |
           ruff check evals/
           ruff format --check evals/
-      - name: escalate-over-shortcut pytest (allow exit 5 = no tests yet)
-        working-directory: escalate-over-shortcut
-        run: |
-          set +e
-          pytest evals/ --ignore=evals/scenarios
-          rc=$?
-          if [ $rc -eq 0 ] || [ $rc -eq 5 ]; then exit 0; fi
-          exit $rc
       - name: project-maintenance
         working-directory: project-maintenance
         run: |
           ruff check evals/ tests/
           ruff format --check evals/ tests/
-      - name: project-maintenance pytest
-        working-directory: project-maintenance
-        run: pytest tests/
       - name: wrap
         working-directory: wrap
         run: |
           ruff check tests/
           ruff format --check tests/
-      - name: wrap pytest
-        working-directory: wrap
-        run: pytest tests/
       - name: machine-maintenance
         working-directory: machine-maintenance
         run: |
@@ -95,17 +69,56 @@ jobs:
           ruff format --check tests/ scripts/
       - name: machine-maintenance Python 3.9 floor
         run: python ci/python-floor.py machine-maintenance/scripts
-      - name: machine-maintenance pytest
-        working-directory: machine-maintenance
-        run: pytest tests/
       - name: smoke-test
         working-directory: smoke-test
         run: |
           ruff check evals/ab/
           ruff format --check evals/ab/
-      - name: smoke-test pytest
-        working-directory: smoke-test
-        run: pytest evals/ab/
+
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # GitHub requires statuses: write. Gitea maps contents: write to the
+    # repository Code write permission required by its commit-status endpoint.
+    permissions:
+      contents: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Detect toolchain baked into the runner image
+        id: baked
+        run: bash ci/baked-toolchain.sh python
+      - uses: actions/setup-python@v5
+        if: steps.baked.outputs.python != 'true'
+        with:
+          python-version: '3.13'
+      - name: Install uv (GitHub-hosted runners only)
+        if: github.server_url == 'https://github.com'
+        run: bash ci/github-hosted-setup.sh
+      - name: Install pinned test tools from uv.lock
+        shell: bash
+        run: |
+          uv sync --locked
+          echo "$GITHUB_WORKSPACE/.venv/bin" >> "$GITHUB_PATH"
+      # Scenario seed trees have their own unrelated tests and conftests.
+      - name: Run Python test suite with coverage
+        id: coverage
+        run: >
+          pytest ci/ project-maintenance/tests/ wrap/tests/ machine-maintenance/tests/
+          smoke-test/evals/ab/ docs-update/evals/ escalate-over-shortcut/evals/
+          --ignore=docs-update/evals/scenarios --ignore=escalate-over-shortcut/evals/scenarios
+          --cov --cov-report=term-missing --cov-report=json:coverage.json
+      # Leave test results in the job log for fork PRs, whose token is read-only.
+      - name: Post coverage status
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        env:
+          COVERAGE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          COVERAGE_STEP_OUTCOME: ${{ steps.coverage.outcome }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python ci/post-coverage-status.py
 
   python-3-9:
     # The floor's real run. Neither the ast gate nor ruff's py39 target can see

@@ -9,7 +9,25 @@ dependencies = []
 dev = [
     "ruff==0.17.1",
     "pytest",
+    "pytest-cov==6.2.1",
 ]
 
 [tool.uv]
 package = false
+
+[tool.coverage.run]
+source = [
+    "ci",
+    "docs-update/evals",
+    "escalate-over-shortcut/evals",
+    "machine-maintenance/scripts",
+    "project-maintenance/evals",
+    "smoke-test/evals",
+]
+omit = ["*/test_*.py", "*/tests/*", "*/scenarios/*", "*/fixtures/*"]
+
+[tool.coverage.report]
+include_namespace_packages = true
+# Pytest-cov can trace subprocess scripts generated in temporary directories.
+# Only report files in this checkout, where the coverage command runs.
+include = ["./*"]
