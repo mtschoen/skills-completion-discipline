@@ -28,6 +28,7 @@ from .cache_specs import (
     UNITY_EDITOR_COUNT_THRESHOLD,
 )
 from .disk import _probe_browser_caches
+from .powershell import powershell_literal
 
 SECTION = "disk"
 WINDOWS_CACHE_ORDER = (*SINGLE_CACHE_ORDER, "cache_nvidia_dxcache", "cache_d3dscache")
@@ -58,7 +59,7 @@ def _list_dir(path: str):
 
 
 def _remove_command(path: str) -> str:
-    return f"Remove-Item -LiteralPath '{path}' -Recurse -Force"
+    return f"Remove-Item -LiteralPath {powershell_literal(path)} -Recurse -Force"
 
 
 def _cache_census(environment, runner, measure, exists):
@@ -195,7 +196,7 @@ def _temp(environment, measure, exists, list_dir):
                 recommendation="needs_human_judgment",
                 confidence="high",
                 rationale="Leftover pytest temporary directories",
-                action_on_approval=f"Get-ChildItem -LiteralPath '{root}' -Filter 'pytest-of-*' -Directory | Remove-Item -Recurse -Force",
+                action_on_approval=f"Get-ChildItem -LiteralPath {powershell_literal(root)} -Filter 'pytest-of-*' -Directory | Remove-Item -Recurse -Force",
                 section=SECTION,
                 os="windows",
                 classification="needs-judgment",
@@ -281,7 +282,7 @@ def _storage_sense(probes):
                     recommendation="needs_human_judgment",
                     confidence="high",
                     rationale="Storage Sense Temp cleanup can silently delete scratch git clones or worktrees",
-                    action_on_approval=f"Set-ItemProperty -LiteralPath '{path}' -Name '04' -Value 0",
+                    action_on_approval=f"Set-ItemProperty -LiteralPath {powershell_literal(path)} -Name '04' -Value 0",
                     section=SECTION,
                     os="windows",
                     classification="needs-judgment",

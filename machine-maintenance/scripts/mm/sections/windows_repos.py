@@ -9,6 +9,7 @@ from .. import locations
 from ..findings import Finding
 from ..proc import ProcResult, run_bounded
 from . import SectionResult, forge
+from .powershell import powershell_literal
 
 SECTION = "repos"
 MERGE_REF = "refs/remotes/origin/main"
@@ -27,10 +28,6 @@ def _git_entry(path: str) -> bool:
     return True
 
 
-def _powershell_literal(path: str) -> str:
-    return "'" + path.replace("'", "''") + "'"
-
-
 def _review(worktree, branch, parent, dirty, status):
     dirty_text = "unknown" if dirty is None else str(dirty)
     return Finding(
@@ -41,7 +38,7 @@ def _review(worktree, branch, parent, dirty, status):
         recommendation="needs_human_judgment",
         confidence="medium",
         rationale="Worktree has uncommitted changes or non-ancestor commits requiring diff review or squash-merge verification",
-        action_on_approval=f"git -C {_powershell_literal(worktree)} status -sb; git -C {_powershell_literal(worktree)} diff origin/main..HEAD --stat",
+        action_on_approval=f"git -C {powershell_literal(worktree)} status -sb; git -C {powershell_literal(worktree)} diff origin/main..HEAD --stat",
         section=SECTION,
         os="windows",
         classification="needs-judgment",
@@ -176,7 +173,7 @@ def _worktree(runner, environment, worktree, parent, token, trusted_url, opener)
         recommendation="delete",
         confidence="high",
         rationale="Worktree is clean and its commits have landed on origin/main; single --force keeps Git's lock check",
-        action_on_approval=f"git -C {_powershell_literal(parent)} worktree remove --force {_powershell_literal(worktree)}",
+        action_on_approval=f"git -C {powershell_literal(parent)} worktree remove --force {powershell_literal(worktree)}",
         section=SECTION,
         os="windows",
         classification="safe-mechanical",
@@ -277,7 +274,7 @@ def _repo(runner, environment, repository):
                 recommendation="needs_human_judgment",
                 confidence="medium",
                 rationale="Verify whether [gone] branches were squash-merged before deleting",
-                action_on_approval=f"git -C {_powershell_literal(repository)} branch -d {' '.join(gone)}",
+                action_on_approval=f"git -C {powershell_literal(repository)} branch -d {' '.join(map(powershell_literal, gone))}",
                 section=SECTION,
                 os="windows",
                 classification="needs-judgment",
@@ -311,7 +308,7 @@ def _repo(runner, environment, repository):
                 recommendation="delete",
                 confidence="high",
                 rationale="Worktree directory is gone; prune removes stale metadata",
-                action_on_approval=f"git -C {_powershell_literal(repository)} worktree prune",
+                action_on_approval=f"git -C {powershell_literal(repository)} worktree prune",
                 section=SECTION,
                 os="windows",
                 classification="safe-mechanical",
@@ -409,7 +406,7 @@ def run(
                     recommendation="delete",
                     confidence="high",
                     rationale="Empty *-worktrees container left after worktree removal",
-                    action_on_approval=f"Remove-Item -LiteralPath '{parent}' -Force",
+                    action_on_approval=f"Remove-Item -LiteralPath {powershell_literal(parent)} -Force",
                     section=SECTION,
                     os="windows",
                     classification="safe-mechanical",

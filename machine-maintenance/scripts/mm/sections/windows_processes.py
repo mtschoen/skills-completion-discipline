@@ -12,6 +12,7 @@ from .. import locations
 from ..findings import Finding
 from ..osprobes.win import ProbeError, RegistryMissing, WindowsProbes
 from . import SectionResult
+from .powershell import powershell_literal
 
 SECTION = "processes"
 RUN_KEYS = (
@@ -113,7 +114,10 @@ def _startup(probes):
                 what = f"Startup Run entry '{name}' points to missing executable"
                 evidence = f"{name} -> {target} (file does not exist)"
                 confidence = "high"
-                action = f"Remove-ItemProperty -LiteralPath '{key}' -Name '{name}'"
+                action = (
+                    f"Remove-ItemProperty -LiteralPath {powershell_literal(key)} "
+                    f"-Name {powershell_literal(name)}"
+                )
             else:
                 what = f"Startup Run entry '{name}' executable could not be verified"
                 evidence = f"{name} -> {target} (unquoted Run command could not be resolved to an existing file)"
