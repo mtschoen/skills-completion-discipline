@@ -35,6 +35,7 @@ from .cache_specs import (
     UNITY_EDITOR_COUNT_THRESHOLD,
     CacheSpec,
 )
+from .powershell import powershell_literal
 
 SECTION = "disk"
 
@@ -276,7 +277,8 @@ def _probe_browser_caches(
                             "browser is closed"
                         ),
                         action_on_approval=(
-                            f"Remove-Item -LiteralPath '{leaf_path}' -Recurse -Force"
+                            f"Remove-Item -LiteralPath {powershell_literal(leaf_path)} "
+                            "-Recurse -Force"
                             if environment.os_name == "windows"
                             else f"rm -rf {shlex.quote(leaf_path)}"
                         ),

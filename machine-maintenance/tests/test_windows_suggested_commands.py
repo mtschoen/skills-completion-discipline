@@ -12,7 +12,7 @@ import pytest
 from mm import locations
 from mm.measure import TreeMeasure
 from mm.proc import ProcResult
-from mm.sections import windows_disk, windows_processes, windows_repos
+from mm.sections import disk, windows_disk, windows_processes, windows_repos
 
 NAME = "o'brien $x y"
 QUOTED_NAME = "o''brien $x y"
@@ -80,6 +80,56 @@ def test_cache_removal_command_is_quoted() -> None:
     assert disk_actions()["cache_puppeteer"] == (
         f"Remove-Item -LiteralPath '{QUOTED_HOME}\\.cache\\puppeteer' -Recurse -Force"
     )
+
+
+@pytest.mark.parametrize(
+    ("user", "quoted_user"),
+    [
+        ("o'brien", "o''brien"),
+        ("price $env x", "price $env x"),
+        ("back`tick", "back`tick"),
+        ("plain", "plain"),
+    ],
+    ids=["apostrophe", "dollar-and-space", "backtick", "ordinary"],
+)
+def test_browser_cache_removal_command_is_quoted(
+    monkeypatch: pytest.MonkeyPatch, user: str, quoted_user: str
+) -> None:
+    local = f"C:\\Users\\{user}\\AppData\\Local"
+    root = f"{local}\\Google\\Chrome\\User Data"
+    leaf = f"{root}\\Default\\Cache"
+    monkeypatch.setattr(disk, "_profile_names", lambda path: ["Default"])
+    result = windows_disk.run(
+        locations.Environment(
+            "windows",
+            f"C:\\Users\\{user}",
+            {"USERPROFILE": f"C:\\Users\\{user}", "LOCALAPPDATA": local},
+        ),
+        probes=Probes(),
+        runner=lambda argv, **kwargs: ProcResult(argv=argv, exit_code=1),
+        measure=lambda path, **kwargs: TreeMeasure(
+            path=path,
+            exists=True,
+            size_bytes=1024**3,
+            file_count=1,
+            newest_mtime="2026-01-01T00:00:00Z",
+            truncated=False,
+            error=None,
+        ),
+        directory_exists=lambda path: path.replace("/", "\\") in (root, leaf),
+        file_exists=lambda path: False,
+        list_dir=lambda path: [],
+        skip_elevated=True,
+    )
+
+    assert [
+        item.action_on_approval
+        for item in result.findings
+        if item.kind == "browser_cache_subdir"
+    ] == [
+        f"Remove-Item -LiteralPath 'C:\\Users\\{quoted_user}\\AppData\\Local"
+        "\\Google\\Chrome\\User Data\\Default\\Cache' -Recurse -Force"
+    ]
 
 
 def test_pytest_temporary_directory_command_is_quoted() -> None:
