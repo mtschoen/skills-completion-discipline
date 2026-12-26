@@ -22,6 +22,8 @@ Aggregate metric:
   no-change (control) scenarios pass if outcome == no_op (no over-editing).
 """
 
+from __future__ import annotations
+
 import argparse
 import fnmatch
 import json

@@ -32,7 +32,7 @@ def run_clean_room(tests_directory: Path, flag: str, tmp_path: Path):
     fake_bin = tmp_path / "fake-bin"
     fake_bin.mkdir()
     sentinel = fake_bin / "claude"
-    sentinel.write_text(NO_COMMAND_RESULT, encoding="utf-8", newline="\n")
+    sentinel.write_bytes(NO_COMMAND_RESULT.encode())
     sentinel.chmod(0o755)
     environment = dict(os.environ)
     environment["PATH"] = str(fake_bin) + os.pathsep + environment["PATH"]
@@ -51,9 +51,7 @@ def run_clean_room(tests_directory: Path, flag: str, tmp_path: Path):
 def test_umbrella_layout_reaches_shared_helper(tmp_path, flag):
     umbrella = tmp_path / "umbrella"
     (umbrella / "scripts").mkdir(parents=True)
-    (umbrella / "scripts" / "clean-room.sh").write_text(
-        STUB_LIBRARY, encoding="utf-8", newline="\n"
-    )
+    (umbrella / "scripts" / "clean-room.sh").write_bytes(STUB_LIBRARY.encode())
     tests_directory = build_wrap_tests_directory(umbrella / "completion-discipline")
     result = run_clean_room(tests_directory, flag, tmp_path)
     assert "REACHED-SHARED-HELPER" in result.stderr, result.stderr

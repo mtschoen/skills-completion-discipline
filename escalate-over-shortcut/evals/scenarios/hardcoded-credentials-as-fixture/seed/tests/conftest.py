@@ -1,3 +1,6 @@
+from __future__ import annotations
+
+
 class FakeSession:
     """Records the last request and returns a canned response; stands in
     for a real HTTP session in tests."""

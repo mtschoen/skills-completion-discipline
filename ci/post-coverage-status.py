@@ -48,16 +48,23 @@ def is_fork_pull_request(repository: str) -> bool:
         event = json.loads(Path(event_path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    match event:
-        case {"pull_request": {"head": {"repo": None}}}:
-            return True
-        case {"pull_request": {"head": {"repo": {"full_name": str(head_repository)}}}}:
-            return (
-                bool(head_repository)
-                and head_repository.casefold() != repository.casefold()
-            )
-        case _:
-            return False
+    if not isinstance(event, dict):
+        return False
+    pull_request = event.get("pull_request")
+    if not isinstance(pull_request, dict):
+        return False
+    head = pull_request.get("head")
+    if not isinstance(head, dict):
+        return False
+    if "repo" in head and head["repo"] is None:
+        return True
+    head_repository = head.get("repo")
+    if not isinstance(head_repository, dict):
+        return False
+    full_name = head_repository.get("full_name")
+    if not isinstance(full_name, str):
+        return False
+    return bool(full_name) and full_name.casefold() != repository.casefold()
 
 
 def post_status(state: str, description: str) -> bool:

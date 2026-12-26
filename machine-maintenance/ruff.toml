@@ -7,8 +7,8 @@
 # the pyupgrade rules from suggesting syntax the floor forbids (UP045 would
 # rewrite Optional[str] to str | None, which raises TypeError at import time on
 # 3.9), and ruff's own parser rejects statements the target does not have, such
-# as match. The repository root pyproject.toml keeps requires-python >= 3.12
-# for the CI tooling that runs ruff and pytest.
+# as match. The repository root pyproject.toml declares the same floor,
+# requires-python >= 3.9.
 #
 # E501 stays off, as it is in ruff's default selection: ruff format owns line
 # wrapping. ci/python-floor.py and the GitHub-hosted 3.9 pytest leg cover what

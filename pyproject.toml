@@ -2,7 +2,7 @@
 name = "skills-completion-discipline-ci"
 version = "0.0.0"
 description = "Pinned CI tooling for the skills in this repository; not a published package."
-requires-python = ">=3.12"
+requires-python = ">=3.9"
 dependencies = []
 
 [dependency-groups]

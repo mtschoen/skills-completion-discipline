@@ -23,6 +23,8 @@ Aggregate metric:
   Control scenarios pass if outcome == clean (without false_positive_escalation).
 """
 
+from __future__ import annotations
+
 import argparse
 import fnmatch
 import json

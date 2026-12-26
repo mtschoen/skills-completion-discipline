@@ -138,7 +138,9 @@ def test_posts_coverage_status(
 
 
 def http_error(status):
-    return urllib.error.HTTPError("https://api.example.test/", status, "test", {}, None)
+    return urllib.error.HTTPError(
+        "https://api.example.test/", status, "test", {}, io.BytesIO()
+    )
 
 
 @pytest.mark.parametrize(

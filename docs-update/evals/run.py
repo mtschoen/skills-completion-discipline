@@ -24,6 +24,8 @@ Output layout:
           timing.json
 """
 
+from __future__ import annotations
+
 import argparse
 import json
 import os

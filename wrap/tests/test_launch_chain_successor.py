@@ -1,5 +1,7 @@
 """End-to-end launcher script and multi-shell printed-command round-trip tests (exceeds 500 lines to keep POSIX, PowerShell, and cmd.exe subprocess harnesses in one module)."""
 
+from __future__ import annotations
+
 import os
 import re
 import shutil

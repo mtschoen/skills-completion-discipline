@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import json
 import os
 import re
@@ -44,7 +46,7 @@ def run_launcher(
     mock_binary_directory = temporary_root / "bin"
     mock_binary_directory.mkdir()
     mock_claude = mock_binary_directory / "claude"
-    mock_claude.write_text(MOCK_CLAUDE, encoding="utf-8", newline="\n")
+    mock_claude.write_bytes(MOCK_CLAUDE.encode())
     mock_claude.chmod(0o755)
 
     argument_log = temporary_root / "arguments.txt"
@@ -80,7 +82,7 @@ def test_shell_launcher_starts_claude_with_model_mode_and_prompt(
 ) -> None:
     prompt_file = tmp_path / "resume-prompt.txt"
     prompt_text = "You are link 3 of session chain settle-and-cure; read the handoff."
-    prompt_file.write_text(prompt_text + "\n", encoding="utf-8", newline="\n")
+    prompt_file.write_bytes((prompt_text + "\n").encode())
 
     completed_process, argument_log, _ = run_launcher(
         tmp_path,
@@ -101,7 +103,7 @@ def test_shell_launcher_starts_claude_with_model_mode_and_prompt(
 
 def test_shell_launcher_scrubs_inherited_session_variables(tmp_path: Path) -> None:
     prompt_file = tmp_path / "resume-prompt.txt"
-    prompt_file.write_text("continue the chain\n", encoding="utf-8", newline="\n")
+    prompt_file.write_bytes(b"continue the chain\n")
 
     completed_process, _, environment_log = run_launcher(
         tmp_path,
@@ -116,9 +118,9 @@ def test_shell_launcher_aborts_when_scrub_leaves_inherited_variable(
     tmp_path: Path,
 ) -> None:
     prompt_file = tmp_path / "resume-prompt.txt"
-    prompt_file.write_text("continue the chain\n", encoding="utf-8", newline="\n")
+    prompt_file.write_bytes(b"continue the chain\n")
     bash_env = tmp_path / "shadow_unset.sh"
-    bash_env.write_text("unset() { return 0; }\n", encoding="utf-8", newline="\n")
+    bash_env.write_bytes(b"unset() { return 0; }\n")
 
     completed_process, argument_log, _ = run_launcher(
         tmp_path,
@@ -148,7 +150,7 @@ def test_shell_launcher_refuses_unusable_prompt_file(
 ) -> None:
     prompt_file = tmp_path / "resume-prompt.txt"
     if file_content is not None:
-        prompt_file.write_text(file_content, encoding="utf-8", newline="\n")
+        prompt_file.write_bytes(file_content.encode())
 
     completed_process, argument_log, _ = run_launcher(
         tmp_path,
@@ -204,11 +206,9 @@ def test_attended_case_skips_without_jq_issue_114(
     binary_directory.mkdir()
     # Keep the pipeline's last stage runnable without bringing jq onto PATH.
     tail = binary_directory / "tail"
-    tail.write_text(
-        "#!/bin/sh\nlast=\nwhile IFS= read -r line; do last=$line; done\n"
-        'printf "%s\\n" "$last"\n',
-        encoding="utf-8",
-        newline="\n",
+    tail.write_bytes(
+        b"#!/bin/sh\nlast=\nwhile IFS= read -r line; do last=$line; done\n"
+        b'printf "%s\\n" "$last"\n'
     )
     tail.chmod(0o755)
     monkeypatch.setattr(
@@ -264,7 +264,7 @@ def test_printed_command_carries_resolved_successor_permission_mode(
     project_dir = claude_config_dir / "projects" / "demo-project"
     project_dir.mkdir(parents=True)
     transcript_file = project_dir / f"{session_id}.jsonl"
-    transcript_file.write_text(
+    transcript_file.write_bytes(
         "".join(
             json.dumps(
                 {
@@ -275,9 +275,7 @@ def test_printed_command_carries_resolved_successor_permission_mode(
             )
             + "\n"
             for mode in transcript_modes
-        ),
-        encoding="utf-8",
-        newline="\n",
+        ).encode()
     )
 
     if attendance == "unattended":
@@ -324,7 +322,7 @@ def test_printed_command_carries_resolved_successor_permission_mode(
     mock_binary_directory = tmp_path / "bin"
     mock_binary_directory.mkdir()
     mock_claude = mock_binary_directory / "claude"
-    mock_claude.write_text(MOCK_CLAUDE, encoding="utf-8", newline="\n")
+    mock_claude.write_bytes(MOCK_CLAUDE.encode())
     mock_claude.chmod(0o755)
     argument_log = tmp_path / "arguments.txt"
     environment_log = tmp_path / "environment.txt"

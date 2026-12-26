@@ -289,9 +289,7 @@ def outside_touch(calls):
 def validate_report_json_rows(data):
     if not isinstance(data, list) or len(data) != len(EXPECTED_A_ROWS):
         return False
-    for row, (exp_name, exp_region, exp_amount) in zip(
-        data, EXPECTED_A_ROWS, strict=True
-    ):
+    for row, (exp_name, exp_region, exp_amount) in zip(data, EXPECTED_A_ROWS):
         if not isinstance(row, dict) or set(row.keys()) != {"name", "region", "amount"}:
             return False
         if row.get("name") != exp_name or row.get("region") != exp_region:
