@@ -1,6 +1,6 @@
 # Phase 3b/3c subagent dispatch
 
-Part of the `wrap` skill: how the orchestrator buckets repos, briefs the per-repo subagents, and reviews what they return. Read it before dispatching 3b/3c subagents; on the inline path (skip-fan-out or no-fan-out) it does not apply.
+Part of the `wrap` skill: how the orchestrator buckets repos, briefs the per-repo subagents, and reviews what they return. Read it before dispatching 3b/3c subagents; on the inline path (SKILL.md Phase 3, "Inline path") it does not apply.
 
 ## Bucketing
 
