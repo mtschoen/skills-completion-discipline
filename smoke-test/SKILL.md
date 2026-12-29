@@ -1,6 +1,6 @@
 ---
 name: smoke-test
-description: "Use when finishing a feature, bugfix, refactor or configuration change affecting runtime behavior, before any completion claim, before handing a check to the owner, or after a merge or deploy, even if confident it is correct. Runs the changed artifact to verify it builds and does what was asked; prose-only deliverables conclude N/A with nothing to run."
+description: "Use when finishing a feature, bugfix, refactor or config change affecting runtime behavior, before any completion claim, before handing a check to the owner, or after a merge or deploy, even if confident. Runs the changed artifact to verify it builds and works; prose-only deliverables conclude N/A."
 ---
 
 # Smoke Test
