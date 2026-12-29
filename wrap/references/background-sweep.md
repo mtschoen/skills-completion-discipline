@@ -1,6 +1,21 @@
 # Background process sweep (Phase 2b)
 
-Part of the `wrap` skill: the per-category stop protocol for everything the session started in the background. SKILL.md Phase 2b holds the roster and verification disciplines and the stop-by-id gate; this file holds what each category needs.
+Part of the `wrap` skill: the per-category stop protocol for everything the session started in the background. SKILL.md Phase 2b holds the roster and verification disciplines and the stop-by-id gate; this file holds what each category needs, how to ask for the sweep, and the excuses the gate rejects.
+
+## Asking for the sweep
+
+Ask once through principle 8's channel. The one-sentence question gives two counts: the live tasks that will be stopped, and the completed tasks whose output is only harvested and whose exit is verified. The default option is *Sweep all listed tasks (Recommended)*, whose description carries the annotated roster when it fits; the other option is *Cancel the wrap*, which follows SKILL.md's user-cancel rule. There is no keep-some choice, because the final stop-by-id gate covers every id. Annotate each task with its id, what it is, how long it has been running or how recently it completed, and its last output line or final summary; when that roster does not fit in one-sentence strings, give it in full in principle 8's turn-ending prose fallback.
+
+Stopping the session's own background tasks is wrap's own cleanup, not the user's work: the session is ending, so the sweep is the intended outcome and stays the default. Stop tasks with the platform's task-stop tool (e.g. `TaskStop`, which takes background shells, subagents and teammate names alike as `task_id`); named teammates get the polite `shutdown_request` first (section 3).
+
+## Excuses the stop-by-id gate rejects
+
+| Excuse | Reality |
+|--------|---------|
+| "It reported back, so it's done" | The report is a message. The agent and its children stay alive until a stop tool on its id says otherwise. |
+| "Every notification said completed" | Completed means the harness delivered a result, not that nothing it spawned is still running. Stop the id anyway; task-not-found costs one call and is the proof. |
+| "The harness reaps them at exit" | Undocumented, and survivors hold the session open past the cache TTL in the meantime. Explicit stops are the only observable end. |
+| "I already checked the roster earlier" | Lanes spawn children after they report. The gate runs once, last, immediately before the sentinel. |
 
 ## 1. Background shells
 
