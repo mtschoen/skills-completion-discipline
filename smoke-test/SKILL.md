@@ -7,55 +7,51 @@ description: "Use when finishing a feature, bugfix, refactor or config change af
 
 ## Applicability and finish line
 
-Use before claiming runtime behavior works, before handoff, and after deployment when deployment is in scope. First identify the requested outcome, acceptance criteria and target environments from the task. State missing assumptions briefly; ask only when the answer changes the work. Do not shrink the finish line to match completed work or expand it with unrelated improvements.
+Use before claiming runtime behavior works, before handoff, and after deployment when deployment is in scope. Identify the requested outcome, acceptance criteria, and target environments first; state missing assumptions briefly and ask only when the answer changes the work. Never shrink the finish line to match completed work or expand it with unrelated improvements.
 
-Scale verification to the changed behavior and consequence. One real consumer invocation may settle a one-line config change; a release needs its agreed behavior and target matrix. Reuse existing checks; do not create ceremony to fill stages.
+Scale verification to changed behavior and consequence (one real consumer call may settle a one-line config change; a release needs its agreed behavior and target matrix). Reuse existing checks without adding ceremony.
 
-Pure prose (plans, specs, README and other docs, memory notes, skill text, code comments) has no runtime smoke test: say "nothing to smoke test - prose-only change" and move on. That is a pass, not a skipped check, and linting markdown is not a smoke test. Executable examples, operational configuration and agent steering are not pure prose; they need their relevant consumer or scenario check before rollout. `smoke-test --init` authors a SMOKE.md without claiming its commands ran.
+Pure prose (plans, specs, README and other docs, memory notes, skill text, code comments) has no runtime smoke test: report `"nothing to smoke test - prose-only change"` and move on (a pass, not a skip; markdown linting is not a smoke test). Executable examples, operational configuration, and agent steering are not pure prose and require their relevant consumer or scenario check before rollout.
 
-> **Modes:** Default - run a smoke test on your changes (everything below). `smoke-test --init` - instead, author a `SMOKE.md` for the current project; see [Creating a SMOKE.md](#creating-a-smokemd).
+> **Modes:** Default - run a smoke test on your changes. `smoke-test --init` - author a `SMOKE.md` for the project without claiming its commands ran; see [Creating a SMOKE.md](#creating-a-smokemd).
 
 ## The Problem This Solves
 
-The user should never be the first person to discover that a change doesn't work. If a bug fix is reported finished and then fails to compile on the user's machine, that's a failure of process, not just a failure of code. The smoke test catches these before the user ever sees them.
+The user should never be the first to discover that a change doesn't work. Reporting unverified broken code is a process failure this check prevents.
 
 ## What a Smoke Test Is
 
-A smoke test answers two questions, in order:
+Answer two questions in order:
 
 1. **Does it build and run?** (the floor - compile errors, import failures, server crashes)
-2. **Does it do what was asked?** (the actual bar - the feature works, the bug is fixed, the behavior changed)
+2. **Does it do what was asked?** (the bar - the feature works, the bug is fixed, behavior changed; e.g., an added CSV export button renders and downloads the CSV)
 
-Question 1 without question 2 is not a smoke test. Passing the build is necessary but not sufficient. If the user asked you to add a button that exports a CSV, and the project compiles, you still need to verify the button appears and the CSV downloads.
+Question 1 without question 2 is not a smoke test.
 
 ## How to Smoke Test
 
 ### Check for a project SMOKE.md first
 
-Before falling back to generic guidance, look for a `SMOKE.md` in the project root (and in the directory you're working in, for a monorepo). If one exists, **it is authoritative** - the project owner has written down exactly how to smoke test this project: the floor command(s), the bar command(s) that exercise real behavior, any setup (env vars, services to start), and any cleanup (e.g. stopping a launched process). Follow it instead of guessing from the project type.
-
-A `SMOKE.md` overrides the project-type defaults, which are the fallback when none is present. If a `SMOKE.md` exists but is clearly stale (its commands fail because the project moved on), fix the smoke test for the change at hand, then offer to update the `SMOKE.md` - don't silently work around it.
-
-If the project has no `SMOKE.md` and it's one you'll touch again, consider authoring one: see [Creating a SMOKE.md](#creating-a-smokemd) or run `smoke-test --init`.
+Look for `SMOKE.md` in the project root (and working subdirectory in a monorepo). When present, **it is authoritative** (floor, bar, setup, cleanup) and overrides project-type defaults. If its commands fail because the project moved on, fix the smoke test for this change, run it, then offer to update `SMOKE.md` rather than working around it silently. On recurring projects lacking one, consider authoring `SMOKE.md` via `smoke-test --init`.
 
 ### No SMOKE.md? Use the project-type catalog
 
-Floor and bar commands per project type (compiled, web frontend, web backend, desktop GUI, Unity, scripts/CLI, configuration, test-only changes) live in `references/project-types.md`. Use the most specific approach that applies to what you changed.
+Use the most specific floor and bar guidance in `references/project-types.md` (compiled, web frontend, web backend, desktop GUI, Unity, scripts/CLI, configuration, test-only changes).
 
 ## Validation ladder
 
-1. **Gates on the diff.** Run the repository's required checks. Build or resolve the exact artifact under test.
-2. **Exercise it yourself, in isolation.** The writer runs the requested behavior first, before review, through the real entry point with relevant inputs, scale and transitions. A reviewer then independently exercises the highest-risk behavior. Any state the run writes (home and config directories, database path) is redirected to a temporary location, by environment variable or the tool's own flag; a worktree alone does not isolate runtime state. An in-process test runner, `--help` or a launch alone is not exercising the entry point.
-3. **After deployment, prove runtime identity, not liveness.** Use the authorized deployment procedure, then inspect each named target's running artifact and effective configuration (loaded version, revision or process start time compared with the merge). A checkout's HEAD, an install command's success or a health check does not establish it. Then exercise the deployed behavior within that procedure's limits. Crew seats report post-merge work to the owning agent and do not deploy shared services.
-4. **Reach the seam.** For each remaining criterion, try the available, authorized automation, hardware and platform routes relevant to the acceptance criteria. Separate setup friction from a firm seam (next section). Never bypass access controls or disturb shared services to get evidence. An isolated seam proves only the behavior downstream of it.
-5. **Then an attended run, targeted.** Only after the agent-reachable checks are settled, request a short, organized attended run with the receipt below. Attended checks do not block a code pull request; known defects and ordinary merge gates still do. Keep the remaining acceptance on an owned durable item after merge.
-6. **If the attended run fails,** finish the remaining safe, independent checks of that one planned run, mark dependent or unsafe steps as not run, then return all findings to agent work. Fix and re-exercise them before requesting another attended run.
+1. **Gates on the diff.** Run required repository checks and build or resolve the exact artifact under test.
+2. **Exercise it yourself, in isolation.** The writer exercises requested behavior first (before review) through the real entry point with relevant inputs, scale, and transitions; a reviewer independently exercises the highest-risk behavior. Redirect any written state (home/config directories, database path) to a temporary path via env var or tool flag (a worktree alone does not isolate runtime state). An in-process test runner, `--help`, or bare launch is not entry-point execution.
+3. **After deployment, prove runtime identity, not liveness.** Follow the authorized deployment procedure, verify each target's running artifact and effective config (loaded version, revision, or process start time compared with the merge; checkout `HEAD`, install success, or a health check is insufficient), and exercise deployed behavior within procedure limits. Crew seats report post-merge work to the owning agent and never deploy shared services.
+4. **Reach the seam.** For each remaining criterion, try the relevant available, authorized automation, hardware, and platform routes, separating setup friction from a firm seam. Never bypass access controls or disturb shared services; an isolated seam proves only behavior downstream of it.
+5. **Then an attended run, targeted.** Once agent-reachable checks settle, request a short organized attended run using the receipt below. Attended checks do not block a code PR (known defects and merge gates still do); track remaining post-merge acceptance on an owned durable item.
+6. **If the attended run fails,** finish remaining safe, independent checks of that planned run, mark dependent or unsafe steps not run, return all findings to agent work, and fix + re-exercise before requesting another attended run.
 
-Record each claimed pass with artifact and revision, host or environment, action or command, input, expected and observed result, and where the evidence lives and when it was taken. Attribute imported evidence to its actual runner. Mark unrun checks explicitly. Keep useful output as session or CI artifacts, not committed raw logs.
+Record every claimed pass with artifact + revision, host/environment, action/command, input, expected + observed result, and evidence location + timestamp. Attribute imported evidence to its actual runner, mark unrun checks explicitly, and store useful output as session/CI artifacts rather than committed raw logs.
 
 ## Status vocabulary
 
-A report names the words that apply, each with scope and evidence. None implies another.
+Name applicable words with scope and evidence; none implies another.
 
 | Word | Meaning | Evidence |
 | --- | --- | --- |
@@ -66,16 +62,16 @@ A report names the words that apply, each with scope and evidence. None implies 
 | Accepted | The agreed finish line is met, including owner approval where required. | The criteria receipts and the approval. |
 | Logged | An idea or out-of-scope observation was recorded for later and nothing was built or dispatched. | Link or path to the record. |
 
-`Blocked: <step, reason, next actor>` qualifies any of them. Unknown, not run and not applicable never mean passed. A job runner's internal `done` value is not a product claim.
+`Blocked: <step, reason, next actor>` qualifies any status. Unknown, not run, and not applicable never mean passed; a job runner's internal `done` is not a product claim.
 
 ## Creating a SMOKE.md
 
-When invoked as `smoke-test --init` (or asked to "set up a SMOKE.md" / "advertise this project's smoke test"), **don't run a smoke test - author one instead.** A `SMOKE.md` lets every future agent (and the user) run the right smoke test for this project without re-deriving it, which is what closes the gap between "I should smoke test" and "I ran the project's actual smoke test."
+When invoked as `smoke-test --init` (or asked to "set up a SMOKE.md" or "advertise this project's smoke test"), **author `SMOKE.md` instead of running a smoke test**:
 
-1. **Inspect the project.** Identify the build system and entry points from the project files (`*.csproj`, `package.json`, `Cargo.toml`, `go.mod`, `pyproject.toml`), existing run/test scripts, CI config, and any `AGENTS.md`/`README` notes on building and running. Reuse commands that already exist - don't invent new ones.
-2. **Draft the floor and bar.** The floor is the build/compile/start command. The bar is the command that exercises the changed behavior (run the CLI, hit the endpoint, run the relevant tests). Be concrete and copy-pasteable.
-3. **Capture setup and cleanup.** Note any required env vars, services, or fixtures, and any cleanup the user expects (e.g. "stop the process this run started, by the PID it printed").
-4. **Write `SMOKE.md` to the project root** using the template below, then show it to the user for confirmation. Keep it short - a smoke test someone will actually run, not a test plan.
+1. **Inspect the project:** identify the build system and entry points from project files (`*.csproj`, `package.json`, `Cargo.toml`, `go.mod`, `pyproject.toml`), scripts, CI config, and `AGENTS.md`/`README`. Reuse existing commands; don't invent new ones.
+2. **Draft floor and bar:** concrete, copy-pasteable build/start and behavior-exercising commands.
+3. **Capture setup and cleanup:** required env vars, services, fixtures, and cleanup (e.g., stopping the started process by printed PID).
+4. **Write `SMOKE.md` at project root** from the template below and show the user for confirmation. Keep it short, not a test plan.
 
 ### SMOKE.md template
 
@@ -113,43 +109,30 @@ Verify: <what the output should show>
 
 ## What "Fix It" Means
 
-When a smoke test fails, don't just retry the same thing. Diagnose:
-
-- Read the error message carefully
-- Check if your change introduced the issue or exposed a pre-existing one
-- If it's your change, fix the root cause
-- If it's pre-existing, note it but don't get sidetracked fixing unrelated issues - focus on verifying your change works
-
-A thorough attempt means you've actually investigated. Repeated identical attempts are not investigation. A genuine unresolved blocker gets the failed criterion, the observed cause, the next action and who owns it, not a generic request that the owner test everything.
+Repeated identical attempts are not investigation. Read the error and determine whether your change caused it (fix the root cause) or exposed pre-existing breakage (note it without getting sidetracked from verifying your change). For an unresolved blocker, report the failed criterion, observed cause, next action, and owner rather than asking the user to test everything.
 
 ## When You'll Be Tempted to Skip
 
-The smoke test matters most in exactly the moments you'll want to skip it:
+Run the smoke test especially when tempted to skip:
 
-- **Late in a long session** when you've been working for a while and just want to wrap up. This is when you're most likely to make mistakes and least likely to catch them.
-- **After a "trivially correct" change** - renaming a variable, fixing a typo, moving an import. These changes can have surprising knock-on effects (broken references, import cycles, case sensitivity issues).
-- **When testing requires non-trivial setup** - starting a full stack, seeding test data, configuring environment variables. The effort of setting up the test is exactly why the user can't easily verify it themselves. If you skip it, you're pushing that cost onto them.
-- **When you just finished a long debugging session** and finally found a fix. The temptation is to say "got it!" but the fix might have side effects, or might not actually work outside the narrow scenario you were debugging.
-- **Midway through a multi-step task** where you want to keep moving. Test the intermediate state anyway - compounding untested changes is how you end up with a broken mess at the end that's hard to diagnose.
-
-In all of these cases: run the smoke test. It's usually cheap. Debugging a broken change the user reports back to you costs much more.
+- **Late in a long session** when fatigue raises error risk.
+- **After "trivially correct" edits** (renames, typos, moved imports), which can break references, introduce import cycles, or expose case-sensitivity issues.
+- **When setup is non-trivial** (full stack, seeded data, env vars) - skipping shifts that exact setup burden onto the user.
+- **Right after a long debugging win**, when narrow fixes can regress broader paths.
+- **Midway through multi-step work**, before untested intermediate changes compound.
 
 ## Things That Are Not Smoke Tests
 
-- "The linter passes" - linters don't run your code
-- "The types check" - type checking doesn't catch runtime errors
-- "I'm confident this is correct" - confidence is not evidence
-- "The tests pass" (when you changed a feature, not a test) - tests might not cover what you changed
-- "I reviewed the code and it looks right" - code review is not execution
-- A merge, a green build or an empty pull request queue - those are Merged at most, not Running or Exercised
-
-These are all useful signals, but none of them substitute for actually running the changed code and seeing it work.
+- Passing linters or type checks (neither executes code)
+- Confidence or code review (neither is execution evidence)
+- Passing tests alone on a feature change (as opposed to a test-only change)
+- A merge, green build, or empty PR queue (`Merged` at most, not `Running` or `Exercised`)
 
 ## Setup friction versus a firm seam
 
-Setup friction is the agent's job: starting a server or a temporary database, driving a desktop window (see the `fixing-desktop-ui-bugs` skill), taking a screenshot, running the project's scripted smoke. A firm seam is photons on a physical display or headset, human judgment of taste, an elevation prompt when nobody is at the desk, or missing authority. When the owner is at the desk, an elevation prompt is not a seam: the agent runs the elevated command and the owner approves the prompt. If a feature has no command-line or unelevated route to its behavior, building that seam is part of the work when the task's scope allows.
+Setup friction is the agent's job: starting a server or temporary database, driving a desktop window (`fixing-desktop-ui-bugs` skill), taking screenshots, or running scripted smoke checks. A firm seam is photons on a physical display or headset, human taste judgment, an unattended elevation prompt, or missing authority. When the owner is at the desk, elevation is not a seam: run the command and let the owner approve the prompt. When scope permits and a feature lacks a CLI or unelevated route, building that seam is part of the work.
 
-At a firm seam, get as close as the routes allow, name exactly what could not be reached, and hand over a targeted run with this receipt. The agent runs every shell command; the owner only observes and approves.
+At a firm seam, get as close as available routes allow, name what could not be reached, and hand over this receipt (the agent runs every shell command; the owner only observes and approves):
 
 ```text
 Before attendance
@@ -169,8 +152,6 @@ Next: <owning agent; fix and re-exercise; criteria for another attended run>
 
 ## After the Smoke Test Passes
 
-Once the smoke test passes and you have no more changes to make, the change has settled. That is the moment to check whether it made any documentation lie. Use the **docs-update** skill - the sibling step to this one. It checks README, AGENTS.md, other in-repo docs, and inline doc comments for drift your change introduced, and bundles any fixes into the same commit. Most of the time nothing needs updating; the value is the check.
+Once the smoke test passes with no further edits planned, run the sibling **docs-update** skill (`README`, `AGENTS.md`, in-repo docs, inline doc comments) and bundle any doc fixes in the same commit.
 
-When several completion skills are in play, the order before publication is: project gates (tests / lint / coverage - see maintaining-full-coverage) -> isolated behavior checks -> docs-update -> scoped evidence report. After an authorized deployment: runtime identity -> deployed behavior -> any remaining attended acceptance. Publication is not acceptance.
-
-If `superpowers:verification-before-completion` is also installed: that skill states the general rule that every completion claim needs evidence, whether the claim comes from a linter, a checklist, or a delegated subagent's report. Smoke-test is the runtime-code-specific instantiation of that rule - for a change that affects runtime behavior, the evidence is running the actual artifact (the ladder above), not a proxy for it. The two compose rather than overlap: verification-before-completion covers the full range of completion claims, smoke-test owns the "run the actual artifact" discipline for code changes specifically.
+Pre-publication order across completion skills: project gates (`maintaining-full-coverage`) -> isolated behavior checks -> `docs-update` -> scoped evidence report. Post-deployment order: runtime identity -> deployed behavior -> remaining attended acceptance (publication is not acceptance). If installed, `superpowers:verification-before-completion` requires evidence for every completion claim. For any change affecting runtime behavior, run the actual artifact, not a proxy.

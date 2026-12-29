@@ -1,86 +1,62 @@
 ---
 name: maintaining-full-coverage
-description: "Use when coverage, lint, static analysis, quality gates, TEST-REPORT.md or build cleanliness arise; before completion claims, summaries, commits or pushes; after production-code edits; or when establishing coverage/lint tracking. Enforces coverage and analyzer gates with mode-aware evidence and a factual report."
+description: "Use when coverage, lint, static analysis, quality gates, TEST-REPORT.md, or build cleanliness arise; after production-code edits; before completion claims, summaries, commits, or pushes; or when establishing coverage/lint tracking. Enforces mode-aware coverage/analyzer gates and a factual report."
 ---
 
 # Maintaining Full Coverage
 
 ## Applicability
 
-Use when: user mentions coverage, lint, linter, static analysis, code quality checks, 100% coverage, coverage gate, lint baseline, test report, TEST-REPORT.md, or 'is the build clean'; BEFORE declaring work done, summarizing what you built, or saying 'all passing/working/done/clean'; BEFORE committing or pushing; completing any feature/bugfix/refactor in a project that tracks test coverage OR has linters/analyzers configured (ruff, eslint, mypy, clang-tidy, jbinspect/inspectcode, golangci-lint, Roslyn analyzers, etc.); establishing coverage or lint tracking for a new project. If you wrote or changed production code, this skill applies - no exceptions (the Three Modes inside calibrate what the bar means for projects with pre-existing debt). TEST-REPORT.md is a single factual snapshot: no narrative.
+Use when the user mentions coverage, lint, linter, static analysis, code quality checks, quality gates, 100% coverage, coverage gate, lint baseline, test report, `TEST-REPORT.md`, build cleanliness, or `'is the build clean'`; BEFORE declaring work done, summarizing what you built, or saying `'all passing/working/done/clean'`; BEFORE committing or pushing; when completing any feature, bugfix, or refactor in a project that tracks test coverage OR configures linters/analyzers (`ruff`, `eslint`, `mypy`, `clang-tidy`, `jbinspect`/`inspectcode`, `golangci-lint`, Roslyn analyzers, etc.); or when establishing coverage/lint tracking. Applies whenever you wrote or changed production code, with no exceptions (Three Modes calibrates the bar for pre-existing debt).
 
-**Report contract:** `TEST-REPORT.md` is one current factual snapshot: status,
-mode, git revision, test counts, coverage, lint findings, exclusions and commands.
-Replace the previous snapshot; never append a session summary, implementation
-narrative or handoff instructions. Put change explanations in the PR body or commit
-message. Read the full skill before applying the gate, and follow explicit user
-instructions and repository policy for the report's generation and Git disposition.
+**Report contract:** `TEST-REPORT.md` is a single current factual snapshot: status, mode, git revision, test counts, coverage, lint findings, exclusions, and commands. Replace the previous snapshot; never append a session summary, implementation narrative, or handoff instructions (put change explanations in the PR body or commit message). Read the full skill before applying the gate, and follow explicit user instructions and repository policy for report generation and Git disposition.
 
 ## Overview
 
-If the coverage report doesn't say 100% - or the linter has findings - you're not done. *(Unless the project never reached that bar and your current task isn't to get it there. Which of those you're in changes what "done" means - see Three Modes below.)*
+**Core principle:** Every line of production code must be (a) exercised by a test and (b) clean against every configured validator (tests for behavior, linters/analyzers for structure, type checkers for types). Uncovered lines are unneeded (delete), reachable by an existing test (widen it), or genuinely untested (add a case; a new test function comes last). Lint findings are real (fix, ideally by restructuring) or genuine false positives (suppress per-case only with explicit human approval).
 
-**Core principle:** Every line of production code must be (a) exercised by a test and (b) clean against every linter/analyzer the project has configured. An uncovered line is unneeded (delete it), reachable by a test that already exists (widen that test), or genuinely untested (add a case; a new test function comes last). Lint findings are either real (fix them, ideally by restructuring) or genuine false positives (suppress per-case with explicit approval).
+**Coverage is the bar; test count is a cost.** Hold coverage at 100% (or the active mode's bar), minimize suite runtime and maintenance cost, and report the count. **REQUIRED SUB-SKILL:** `writing-tests` governs how lines get covered and how new tests get consolidated whenever you add, change, or remove a test.
 
-**Coverage is the bar; test count is a cost.** Hold coverage at 100%, optimize for what the suite costs to run and maintain, and report the count. 100% is reachable with a small suite; it is usually reached with a large one because every red line was answered with its own test function. This skill decides whether you may stop. **REQUIRED SUB-SKILL:** `writing-tests` decides HOW a line gets covered and how the tests you added are consolidated - use it whenever this gate has you add, change, or remove a test.
+**Why this matters:** Validators earn their keep by surfacing latent bugs: an unused-variable warning exposing a broken-path typo, a `nullable` dereference crash, or an unreachable branch revealing dead code. Treat findings as evidence first, noise second.
 
-**Tests are not the only validators.** "Coverage" here means *covering the code with every check the project has* - tests for behavior, linters and analyzers for structure, type checkers for types. They're the same shape in the completion gate: machine-verifiable checked properties that must report clean before you declare done. Run them all, gate on all of them, restructure rather than suppress.
+**All code, all languages, entire repo.** Every compilable or runnable language with production code needs its own coverage tool, linter, and tests (e.g., C# + C++ needs `dotnet-coverage` + `gcov`/`llvm-cov` and Roslyn analyzers + `clang-tidy`; Python + JS needs `coverage.py` + `istanbul`/`c8` and `ruff` + `eslint`). No language gets a pass. **Violating the letter of this rule is violating the spirit of this rule.**
 
-**Why this matters most:** Tests and linters earn their keep when they *accidentally surface real bugs*. A "unused variable" warning can reveal a typo that broke a code path. A `nullable` analyzer flagging a deref can pinpoint a real crash you missed. An uncovered branch can mean the condition is unreachable - i.e. dead code, often a bug. The discipline isn't paperwork; it's a structured way to make latent bugs visible. Treat findings as evidence first, noise second.
+Testing-discipline lineage:
 
-**This means ALL code, in ALL languages, in the ENTIRE repo.** A C# project with a C++ native library needs 100% coverage in both C# and C++, and Roslyn analyzers on the C# AND clang-tidy on the C++. A Python backend with a JavaScript frontend needs coverage.py + istanbul/c8 AND ruff + eslint. If production code exists in the repo and it's in a language you can compile/run, it needs coverage tooling, lint tooling, and tests. No language gets a pass.
+1. `test-driven-development` - failing test before code
+2. `writing-tests` - test shape and which existing test owns it
+3. `verification-before-completion` - evidence tests pass
+4. `maintaining-full-coverage` - metric gate: every line covered, every analyzer clean, added tests consolidated, report updated
 
-**Violating the letter of this rule is violating the spirit of this rule.**
-
-This skill is the last of a four-skill testing-discipline lineage:
-
-1. `test-driven-development` - a failing test before the code
-2. `writing-tests` - what shape that test takes and which existing test it belongs in
-3. `verification-before-completion` - proves tests pass with evidence
-4. `maintaining-full-coverage` - proves every line is covered AND every analyzer reports clean, the new tests are consolidated, and the report is updated
-
-TDD is upstream discipline. Writing-tests is the craft. Verification is evidence. This skill is the metric gate. When several completion skills are in play, the order is: this skill's gate (tests / lint / coverage) -> smoke-test -> docs-update -> declare done / commit.
+Completion order across sibling skills: this gate (tests / lint / coverage) -> `smoke-test` -> `docs-update` -> declare done / commit.
 
 ## Three Modes: what "the bar" means here
 
-The 100%-coverage / 0-findings bar is the destination. Whether *this task* must arrive there depends on where the project starts and what you were asked to do. **Read the project's current state first** - the existing `TEST-REPORT.md` (if any) plus a fresh coverage + lint run - then place yourself in one of three modes:
+Inspect existing `TEST-REPORT.md` (if any) plus a fresh coverage and lint run first, then select the active mode:
 
-**1. Maintain - the project is already clean.** Coverage is 100% and every configured linter reports 0 findings (the report says so and a fresh run confirms it). The bar is absolute: hold it. Your change must not drop coverage below 100% and must not add a single finding. This is the strict gate - a regression here is blocked, full stop. Everything below about the completion gate and escalation ladder applies at full strength.
+**1. Maintain - already clean.** Coverage is 100% and every configured linter reports 0 findings (report + fresh run confirm). Hold the bar strictly: no coverage drop below 100% and not a single new finding. The full gate and escalation ladder apply.
 
-**2. Close the gap - reaching the bar IS the task.** The project isn't at 100% / 0 findings, and the user asked you to get it there ("add coverage", "clean up the lint", "get this to green", "set up the gate"). Then 100% / 0 is the deliverable and the full escalation ladder applies to every uncovered line and every finding - same strict bar as Maintain, because reaching it is the point.
+**2. Close the gap - reaching the bar IS the task.** The project is below 100% or has findings, and the user asked to reach clean ("add coverage", "clean up the lint", "get this to green", "set up the gate"). 100% / 0 is the deliverable; the full escalation ladder applies to every uncovered line and every finding, including inherited ones.
 
-**3. Best effort - the project is dirty and you're doing something else.** The project is below 100% / has findings, and your task is a feature, bugfix, or refactor - not a coverage/lint cleanup. Demanding the *whole repo* reach 100% before you can finish an unrelated feature is the hardline mistake this mode exists to prevent. The bar here is a **ratchet, not an absolute**:
+**3. Best effort - dirty project, unrelated task.** The project is below 100% or has findings, and your task is a feature, bugfix, or refactor rather than cleanup. Do not block unrelated work on whole-repo cleanup; enforce a **ratchet**:
 
-- **Cover and clean what you touch.** New and changed production code gets tests and is lint-clean. You don't get to add debt just because debt already exists.
-- **Don't regress the baseline.** Coverage percentage must not fall and the finding count must not rise versus the prior report. Those numbers are the floor.
-- **Surface pre-existing debt; don't silently inherit it.** The 1,244 findings you didn't create aren't a blocker for *this* task - but record them in the report as the baseline and flag them (suggest a cleanup task). Don't pretend they're absent, and don't let them quietly grow.
-- The escalation ladder still governs *your own* uncovered lines and findings. Best effort is not a license to skip testing the code you just wrote.
+- **Cover and clean what you touch.** New and changed production code must be tested and lint-clean; the escalation ladder governs your own lines and findings.
+- **Don't regress the baseline.** Coverage percentage must not fall and finding count must not rise versus the prior report.
+- **Surface pre-existing debt.** Record inherited findings/uncovered code as the baseline in `TEST-REPORT.md` and flag them (suggest a cleanup task); never hide them or let them grow.
 
-**When the mode is ambiguous, ask.** If the project is dirty and you can't tell whether the user wants gap-closing (mode 2) or best-effort-on-a-feature (mode 3), ask which - one short question. Don't silently default to the hardline (you'll block an unrelated task on inherited debt) and don't silently default to lax (you'll let a project that wanted cleanup stay dirty).
-
-The report file records which mode applied and the baseline it measured against (see the **Mode** row in Report File Convention).
+**When ambiguous, ask.** If a dirty project leaves mode 2 vs. mode 3 unclear, ask one short question instead of defaulting to hardline or lax. Record the active mode and baseline in `TEST-REPORT.md`.
 
 ## When to Use
 
-**Before you declare anything "done":**
+Run the gate before any completion event: after writing or changing production code; before saying "all passing", "here's what changed", or summarizing work; before committing or pushing (including when the user asks you to commit); when completing a feature, bugfix, or refactor; when checking quality gates or build cleanliness; when establishing coverage/lint tracking for a new project; or when reviewing commit readiness.
 
-- You wrote or changed production code -> this skill applies
-- You're about to say "all passing", "here's what changed", or summarize your work -> STOP, run the gate first
-- You're about to commit or push -> STOP, run the gate first
-- User asks you to commit -> this is a completion event, run the gate before the commit
+A passing new test is not the finish line: finish requires suite-wide 100% / 0 (modes 1-2) or touched code covered/clean with baseline held (mode 3), plus consolidated added tests in every mode.
 
-**Always:** completing a feature, bugfix, or refactor; setting up coverage tracking for a new project; reviewing whether work is ready to commit.
-
-**The test you wrote passing is not the finish line. 100% suite-wide coverage, reached at the lowest honest cost, is the finish line** - in a project at or chasing that bar. In a below-bar project where coverage cleanup isn't the task, the finish line is: your new code covered, the baseline not regressed (see Three Modes). In every mode the tests you added are consolidated before you stop.
-
-**Throughout development (the nudge):**
-While coding, periodically ask yourself: "If I ran coverage right now, would the code I just wrote be covered?" Every `if` has at least two paths. Every `try` has an `except`. Every early `return` has a condition that triggers it. For each path ask two things, in this order: does production need it, and does a test reach it through the behavior's own entry point? A path nothing needs (both branches do the same thing, the `except` guards code that cannot raise) is deleted, not tested.
-
-Don't batch all test-writing to the end. Write tests alongside code. Coverage debt compounds.
+**Throughout development:** Write tests alongside code; never batch test-writing to the end. Periodically check whether tests would cover what you just wrote. For each path, including both sides of every `if`, `try`/`except` paths and early `return` conditions, ask in order: (1) does production need this path? (delete identical branches or `except` blocks around code that cannot raise), and (2) does a test reach it through the behavior's entry point?
 
 ## The Completion Gate
 
-One gate, two kinds of checker - coverage tools and linters/analyzers - run at the same moment (before declaring done, before committing, before saying "all passing/clean"), with the same steps:
+Before declaring done or committing, run and gate on every configured validator, including coverage tools, linters, analyzers and type checkers:
 
 ```text
 BEFORE claiming completion:
@@ -136,13 +112,13 @@ BEFORE claiming completion:
     and the delta is stated: done.
 ```
 
-Step 5 is written for Maintain and Close-the-Gap mode. In Best-Effort mode the test is different: *did I cover and clean the code I touched, and did I hold the baseline?* If yes, you're done for this task even though the absolute numbers are off the bar - record the baseline in the report (mode `best-effort`) and surface the remaining gap. Pre-existing findings in Maintain / Close-the-Gap count in full: 1000 inherited ruff warnings enter the Escalation Ladder the same way uncovered branches do.
+Step 5 reflects Maintain and Close-the-Gap modes (where inherited findings enter the Escalation Ladder in full, e.g., 1000 pre-existing ruff warnings). In Best-Effort mode, step 5 checks instead whether touched code is covered and lint-clean and the baseline held; if so, record mode `best-effort` with the baseline and surface the remaining gap.
 
 ## The Consolidation Pass
 
-Gate step 6. It runs once the bar is met, over the tests this change added, in every mode. It is part of the gate, not optional cleanup: five green tests that differ by one literal are unfinished work, however green.
+Gate step 6 runs in every mode once the bar is met, over tests added by this change (five green tests differing by one literal remain unfinished work).
 
-**REQUIRED SUB-SKILL:** `writing-tests` owns the pass - the moves, the limits that stop it producing omnibus tests, and the worked cases ("The consolidation pass"; `references/coverage-without-bloat.md` there). In outline:
+**REQUIRED SUB-SKILL:** `writing-tests` owns the moves, limits, and worked cases ("The consolidation pass"; `references/coverage-without-bloat.md` there):
 
 | What you see in the tests you added | Move |
 |-------------------------------------|------|
@@ -152,42 +128,40 @@ Gate step 6. It runs once the bar is met, over the tests this change added, in e
 | Imports a private helper | move the check to the caller's entry point |
 | Reaches production code nothing else calls | delete the code and the test |
 
-Then prove nothing was lost, with the `writing-tests` safe-deletion checks: coverage of the touched modules unchanged at three decimals, and each surviving case goes red when you break the line it guards. "Coverage did not drop" alone is never the proof.
+Prove nothing was lost via `writing-tests` safe-deletion checks: touched-module coverage unchanged at three decimals, AND each surviving case turns red when the line it guards breaks ("coverage did not drop" alone is never proof).
 
-"Nothing to consolidate" is a common, valid result - say so in the completion message, so the reader knows the pass ran. There is no cap on test count, because a cap produces omnibus tests; the pass has limits instead (one act per test id, one assertion template per parametrize, golden and contract values never collapsed, a regression case keeps its issue reference).
-
-Step 9's delta - net-new test functions, net-new cases, test-line delta - goes in the completion message and PR body, not in `TEST-REPORT.md`. Fewer test lines with coverage held is a good outcome, and a reviewer should read a negative delta as one.
+If nothing needed folding, state `"nothing to consolidate"` in the completion message. There is no test-count cap (caps create omnibus tests); instead enforce limits: one act per test id, one assertion template per parametrize, never collapse golden/contract values, and keep issue references on regression cases. Report step 9's delta (net-new test functions, cases, and test lines) in the completion message and PR body, never in `TEST-REPORT.md`; negative test-line delta with held coverage is a good outcome.
 
 ## The Escalation Ladder
 
-When the gate fails (coverage <100% or any lint finding), follow this order. **Never skip steps.**
+When coverage <100% or any lint finding remains (per active mode), follow these steps **in order without skipping**:
 
-**Step 1 - Cover it the cheapest honest way / fix findings.** Most findings are straightforwardly fixable; just do it. Most uncovered lines are straightforwardly coverable, and the `writing-tests` authoring order says how. Take the first that applies:
+**Step 1 - Cover it the cheapest honest way / fix findings.** Fix straightforward lint findings directly. For uncovered lines, follow the `writing-tests` authoring order (first match wins):
 
-1. Should the line exist? If only a test would reach it, delete it and any test that exists only for it.
-2. Widen the nearest existing test: one more assertion, or one more parametrize case.
+1. If only tests can reach the line, delete it and any test that exists solely for it.
+2. Widen the nearest existing test (one more assertion or parametrize case).
 3. Add a new case.
-4. Only then, a new test function.
+4. Add a new test function last.
 
-A red line is not an order for a new test function. And red-to-green needs a failing assertion, not a new function: a case that fails before the change satisfies test-first, and a bug fix is guarded by a case whose id carries the issue reference.
+Test-first requires a failing assertion first, not a new function: a failing parametrize case satisfies TDD, and an issue-tagged case id guards a bug fix.
 
-**Step 2 - Heroic testing / restructuring.** Simulate the failure at the real external boundary, mock OS calls, use framework features creatively (see Heroic Coverage Scenarios). For findings, restructure the code so the analyzer's premise no longer holds (see Restructure Over Exclude). 100% / 0 is almost always achievable.
+**Step 2 - Heroic testing / restructuring.** Simulate failures at real external boundaries, mock OS calls, or use framework hooks (see Heroic Coverage Scenarios). For lint findings, restructure code so the analyzer's premise disappears (see Restructure Over Exclude).
 
-**Step 3 - Ask the human.** If you genuinely cannot cover a line or clear a finding, ask. Do not guess. Likely outcomes: the code is unreachable/dead -> **delete it** (dead code is a bug, not an exception); or the human knows a testing trick -> apply it.
+**Step 3 - Ask the human.** Do not guess when stuck. If the code is confirmed unreachable/dead, **delete it** (dead code is a bug). If the human suggests a testing approach, try it.
 
-**Step 4 - Framework exclusions / per-case suppressions.** `# pragma: no cover`, `/* istanbul ignore */`, `# noqa`, `[SuppressMessage]`, `NOLINT`. **Only with explicit human approval.** These produce a synthetic clean report. Never apply them silently, never mass-suppress a category. This is `escalate-over-shortcut` territory: a suppression added without that approval is exactly the kind of shortcut it exists to catch - escalate to the human instead of applying it unilaterally.
+**Step 4 - Framework exclusions / per-case suppressions.** `# pragma: no cover`, `/* istanbul ignore */`, `# noqa`, `[SuppressMessage]`, `NOLINT` require **explicit human approval**. Never add them silently or mass-suppress a category; unilateral suppression is a shortcut governed by `escalate-over-shortcut`.
 
-**Step 5 - Documented exceptions.** Absolute last resort. The report file explicitly lists what's uncovered or unfixed and why. This becomes the new baseline that other work must meet.
+**Step 5 - Documented exceptions.** Absolute last resort: list uncovered lines or unfixed findings and their rationale in `TEST-REPORT.md` as the new baseline.
 
-After whichever step resolves it: update the report file, then done.
+Update `TEST-REPORT.md` once resolved.
 
 ## Restructure Over Exclude
 
-Before reaching for an exclusion (step 4) or a suppression, ask whether restructuring the production code eliminates the problem outright. When code tangles things that shouldn't be tangled - startup side effects, untestable singletons, network calls inline with business logic - refactor rather than excluding tests or weakening assertions. This is the same lever as deleting dead code: it improves the codebase, and restructuring to be testable is not overkill.
+Before requesting an exclusion or suppression (step 4), check whether refactoring untangles the problem (startup side effects, singletons, network calls inline with business logic). If it does, refactor rather than exclude tests or weaken assertions.
 
 ### Uncovered branches
 
-A coverage tool counts a synthetic branch the cooperative-cancellation idiom never reaches. Restructure to remove the branch rather than excluding the line:
+Cooperative-cancellation loops often create a synthetic false branch coverage tools cannot reach. Remove the branch instead of excluding it:
 
 ```kotlin
 // Before: Kover counts the while-false branch as uncovered
@@ -197,13 +171,11 @@ while (isActive) { delay(1000); evictExpired() }
 while (true) { delay(1000); evictExpired() }
 ```
 
-The `while (isActive)` form has a false branch the tool can't reach (cancellation is by exception, never by loop exit); `while (true)` eliminates it without changing behavior. The same shape recurs across languages - Python's `asyncio.CancelledError` (`while running:` -> `while True:`) and .NET's `CancellationToken.ThrowIfCancellationRequested()` inside `while (true)` (replacing `while (!token.IsCancellationRequested)`).
+Because cancellation exits via exception rather than loop condition, `while (true)` preserves behavior with no unreachable branch. Apply the same pattern to Python `asyncio.CancelledError` (`while running:` -> `while True:`) and .NET `CancellationToken.ThrowIfCancellationRequested()` inside `while (true)` (replacing `while (!token.IsCancellationRequested)`).
 
 ### Analyzer suppressions
 
-A warning you're tempted to silence often points at a real structural problem; restructuring to satisfy it can surface a genuine bug instead of hiding one. Never mass-suppress a category as "technically false positives" - demand a per-case justification for the rare real one.
-
-In [git-wizard](https://github.com/mtschoen/git-wizard) (C#), a JetBrains `AccessToDisposedClosure` inspection flagged 18 sites. Bulk suppression was tempting; the structural fix was better. On the dominant pattern, moving the `using` inside the lambda makes test lifetime explicit in code instead of asserted in a comment:
+Warnings often expose structural defects; never mass-suppress a category as "false positives," and require per-case justification for rare exceptions. In [git-wizard](https://github.com/mtschoen/git-wizard) (C#), JetBrains `AccessToDisposedClosure` flagged 18 sites. Moving `using` inside the lambda fixed the dominant pattern:
 
 ```csharp
 // Before - analyzer flags the disposable captured by the lambda
@@ -214,26 +186,24 @@ Assert.ThrowsException<X>(() => volume.DoSomething());
 Assert.ThrowsException<X>(() => { using var volume = new Volume(...); volume.DoSomething(); });
 ```
 
-For a callback stored on a longer-lived object, capture the **value** you need, not the disposable:
+For callbacks outliving the scope, capture the needed **value** rather than the disposable:
 
 ```csharp
 var uiThreadId = dispatcher.UiThreadId;     // capture the value up front, not the disposable
 obj.Callback = () => ranOnUi = Environment.CurrentManagedThreadId == uiThreadId;
 ```
 
-Both eliminate the warning because the analyzer's premise no longer holds - and read better than the original. Suppression hides the smell; restructuring removes it.
-
 ### The legitimate exclusion case
 
-Exclusion is correct for genuinely-untestable framework bindings - Android `MediaCodec`, `NSDManager`, XR Compose composables that require a running platform. Exclude those *specifically*, never whole-class blanket exclusions on production logic. If an exclusion attribute lands on a class whose name doesn't end in `Binding`, `Adapter`, or a similar platform-glue suffix, that's a smell that wants restructuring first.
+Exclude genuinely untestable platform bindings (Android `MediaCodec`, `NSDManager`, XR Compose composables requiring a live runtime) *specifically*, never via whole-class blanket exclusions on production logic. An exclusion on a class not ending in `Binding`, `Adapter`, or a similar platform-glue suffix is a smell that calls for restructuring first.
 
 ## Report File Convention
 
-Every project maintains an up-to-date coverage report at the repo root, named `TEST-REPORT.md` by default. Writing it is a required artifact of every gate run (step 7 above), not an optional extra: take the current git short hash (`git rev-parse --short HEAD`), the test counts, and the coverage and lint numbers straight from the run you just did, and overwrite the file with the skeleton below. The rules it has to satisfy are the **Report file rules** at the end of this section.
+Maintain the report at the repo root (`TEST-REPORT.md` by default) on every gate run (step 7), overwriting it with fresh `git rev-parse --short HEAD`, test counts, coverage, and lint figures.
 
 ### Minimal required format
 
-Copy this skeleton, keeping every field:
+Keep every field in this skeleton:
 
 ````markdown
 # <project> - Test Report
@@ -257,11 +227,9 @@ Copy this skeleton, keeping every field:
 ```
 ````
 
-Note the escaped pipes: a literal `|` inside a table cell has to be written `\|` or it splits the cell. That bites on `PASS | FAIL`, on shell pipelines, and on a CI note like `... \|\| true`.
+Escape literal pipes inside table cells as `\|` (e.g., `PASS \| FAIL`, shell pipelines, `... \|\| true`). Include the **Lint** row whenever any linter or analyzer is configured, naming every tool (`ruff`, `mypy`, `eslint`, `clang-tidy`, `inspectcode`/`jbinspect`, `golangci-lint`, Roslyn analyzers, etc.).
 
-The **Lint** row is required when the project has any linter or analyzer configured. Name every configured tool - `ruff`, `mypy`, `eslint`, `clang-tidy`, `inspectcode`/`jbinspect`, `golangci-lint`, Roslyn analyzers, etc.
-
-When more than one tool or module is in play, the single-row summary stops being readable. Promote the breakdown to its own table under a `##` header and keep the summary row as a total:
+When more than one tool or module is in play, add `##` breakdown tables while keeping the summary rows as totals:
 
 ````markdown
 ## Lint
@@ -279,95 +247,79 @@ When more than one tool or module is in play, the single-row summary stops being
 | web | 391 | 372 | 95% |
 ````
 
-The **Mode** row records which of the Three Modes governed this run, so a future reader knows whether a number is a ceiling to hold or a floor to ratchet up from. `Status` is defined relative to that mode:
+`Status` depends on **Mode**:
 
-- **maintain / close-the-gap:** `PASS` only when coverage is 100% AND every tool reports 0 findings (per-case suppressions and documented exceptions count as cleared, same as `pragma: no cover` does for coverage).
-- **best-effort:** `PASS` when your changed code is covered and lint-clean AND the baseline did not regress (coverage % didn't drop, finding count didn't rise). Record the inherited baseline in the same rows - `| **Coverage** | 312/400 statements (78%), baseline held |`, `| **Lint** | eslint: 1244 findings (pre-existing baseline, +0 this change) |` - so the ratchet is auditable. A best-effort `PASS` is honest about not being at the absolute bar; it is not a `FAIL`.
+- **maintain / close-the-gap:** `PASS` only at 100% coverage AND 0 findings across all tools (approved per-case suppressions and documented exceptions count as cleared, like `pragma: no cover`).
+- **best-effort:** `PASS` when touched code is covered and lint-clean AND the baseline held (coverage % did not drop, findings did not rise). Record the baseline inline (`| **Coverage** | 312/400 statements (78%), baseline held |`, `| **Lint** | eslint: 1244 findings (pre-existing baseline, +0 this change) |`).
 
-Beyond the minimum, projects add whatever is useful - per-suite breakdowns, branch coverage, UI audit stats, timing.
+Projects may add extra sections (per-suite breakdowns, branch coverage, UI audit stats, timing).
 
 ### One snapshot, not a journal
 
-`TEST-REPORT.md` holds exactly one report: the latest. Overwrite the entire
-file on every pass - never append a new section on top of the last one, and
-never leave a prior pass's write in place alongside the current one.
-
-Facts only: status, mode, git ref, test counts (a pass/fail/skip breakdown
-when available), coverage numbers, exclusions, one line per lint tool, and the
-exact commands run (the `## Commands` fence). The report is evidence a gate
-ran, not a description of the work that ran it - no implementation narrative,
-no code snippets, no changelog-style prose, no mode description, no docs-drift
-audit, no smoke-test walkthrough, no "Concerns" section, no machine-workaround
-explanation. That belongs in the commit message and the PR body, not in a file
-a future session reads as current state.
-
-Machine-specific gotchas discovered while testing (a flaky path on one host,
-a workaround needed only on Windows) go to the agent's persistent
-memory or notes system, if the environment has one - not the report.
+`TEST-REPORT.md` holds only the latest run: overwrite the entire file each pass and never append or retain prior runs. Include facts only (status, mode, git ref, test counts with pass/fail/skip breakdown when available, coverage numbers, exclusions, one line per lint tool with counts, and the `## Commands` fence). Omit implementation narrative, code snippets, changelogs, mode explanations, docs-drift audits, smoke-test walkthroughs, "Concerns" sections, and machine-workaround notes (put change context in commit/PR text, and record host-specific test gotchas in persistent agent memory/notes if available).
 
 ### Report file rules
 
-- **Lives at repo root as `TEST-REPORT.md`** unless the project already has a report file under a different name - if it does, use that one instead of creating a second.
-- **Renders as markdown, not as terminal output.** When committed, it can be read on the forge (gitea, GitHub) during review, so it must render there, not merely look aligned in a terminal: headers, tables, fenced commands, a blank line between every block, ASCII only, pipes escaped inside cells. No box-drawing rules (`===`, `___`, U+2550), no em-dashes, no bare indented field lists - renderers collapse consecutive non-blank lines into one run-on paragraph and glue an underline rule to the title above it. Check it in a markdown preview before you call it written; if it renders as one run-on paragraph, it is not done.
-- **Git disposition follows repository policy.** This skill requires an up-to-date report but neither requires nor forbids tracking, staging, or committing it. Follow explicit user and repository instructions.
-- **Updated whenever tests or coverage change.** Not "later" - now, as part of the work.
-- **Git hash above coverage results.** It establishes what code the numbers describe.
-- **AGENTS.md documents the coverage command** and references `TEST-REPORT.md`.
-- **With CI:** PRs that regress coverage are rejected unless an exemption grants a new baseline.
-- **Without CI:** The local report records the latest evidence for manual comparison.
+- **Path:** `TEST-REPORT.md` at repo root unless the project already uses another report filename (reuse that file instead of creating a second).
+- **Valid forge markdown:** Must render cleanly on Gitea/GitHub, not just in a terminal: headers, tables, fenced commands, blank lines between blocks, ASCII only, escaped cell pipes. No box-drawing rules (`===`, `___`, U+2550), no em-dashes, and no bare indented field lists (which collapse into run-on paragraphs). Verify in a markdown preview.
+- **Git disposition:** Follows explicit user instructions and repository policy; this skill neither requires nor forbids tracking, staging, or committing the report.
+- **Immediate update:** Update during the task whenever tests or coverage change, never "later."
+- **Git hash above coverage results** to identify the measured revision.
+- **AGENTS.md** documents the coverage command and references `TEST-REPORT.md`.
+- **CI vs. local:** With CI, PRs that regress coverage are rejected unless exempted with a new baseline; without CI, the local report records evidence for manual comparison.
 
 ## Heroic Coverage Scenarios
 
-100% is almost always achievable. These patterns prove it - for lines production needs. Heroics come after the question "should this line exist?", never instead of it, and the test they produce still follows the `writing-tests` authoring order (usually one more case in a neighboring test).
+Apply these patterns only after confirming production needs the line, following the `writing-tests` authoring order (usually a new case in a neighboring test):
 
-- **OS/platform-specific code:** mock `platform.system()`, `Path.read_text()` with `PurePosixPath` comparison, `os.execv()`. Test both branches even on one OS.
-- **Error paths requiring external failures:** simulate the failure at the external boundary - database errors, network timeouts, permission denied. If the dependency can fail that way in production, simulate it. If the guarded code cannot raise that error at all, the handler is dead: delete it rather than mocking the error into existence.
-- **Elevated/admin-only code paths:** mock the privilege check to test both paths. For things that genuinely cannot be mocked (e.g., UAC prompts), interactive tests are an option: show an instructional dialog ahead of the system prompt ("you should say yes to this one") so the human knows what to do during the test run.
-- **Browser/integration coverage:** Puppeteer/Playwright tests hitting every route and handler. UI audit scripts tracking which pages, functions, and handlers are exercised.
-- **Startup/shutdown code:** test initialization with mocked dependencies; trigger cleanup/teardown paths explicitly.
+- **OS/platform-specific code:** Mock `platform.system()`, `Path.read_text()` with `PurePosixPath` comparison, or `os.execv()` to exercise both branches on one OS.
+- **External failure paths:** Simulate database errors, network timeouts, or permission failures at the external boundary. If the guarded code cannot raise that error in production, delete the dead handler instead of mocking an impossible failure.
+- **Elevated/admin paths:** Mock the privilege check for both branches. For genuinely unmockable prompts (e.g., UAC), interactive tests are optional; if used, show an instructional dialog before the system prompt ("you should say yes to this one").
+- **Browser/integration coverage:** Drive every route and handler with Puppeteer/Playwright and track exercised pages, functions, and handlers via UI audit scripts.
+- **Startup/shutdown:** Test initialization with mocked dependencies and invoke teardown/cleanup paths explicitly.
 
-If you think a line is untestable, you are probably wrong - about one of two things. Either the condition can be simulated at a real boundary (do that), or the line cannot happen in production (delete it). When you cannot tell which, ask the human - they may know a trick, or confirm the code is dead.
+Apparent untestability usually means either a boundary simulation exists or the line cannot occur in production (delete it). Ask the human if you cannot tell which.
 
 ## Rationalization Table
 
 | Excuse | Reality |
 |--------|---------|
-| "That line is unreachable" | Then delete it. Dead code is a bug, not an exception. |
-| "It's just error handling / platform-specific code" | If the error can happen or the platform ships, simulate it at the real boundary and cover both. If the error cannot happen, delete the handler. |
-| "Coverage is 98%, close enough" | 98% means uncovered lines. Find them. For each: delete it if nothing needs it, otherwise cover it through the nearest existing test. |
-| "I'll add tests later" | Later never comes. The gate is now. |
-| "This is just config/glue code" | Config can break. Glue can fail. Cover it through the entry point that uses it - usually an existing test widened, not a test of the glue alone. |
-| "Each uncovered line needs its own test" | Read the report as a map: a cluster of red lines is usually one untested path. One case through the front door, in a test that already exists, is the default. |
-| "Coverage is 100% and everything is green - done" | Step 6 is not optional. Look back over the tests you added and fold them. The bar is met; the cost is not yet settled. |
-| "The user is waiting / consolidating can be a follow-up" | Follow-up consolidation does not happen; that is how a suite doubles in six weeks. The pass over your own fresh tests takes minutes. |
-| "Folding tests risks losing coverage, so leaving them is safer" | The pass ends with a proof: coverage unchanged, surviving case red when its line breaks. Unfolded near-duplicates are permanent cost with no added signal. |
-| "Test-first means a new test function per behavior or per fix" | It means a failing assertion first. A new parametrize case that fails before the change is a failing test; an issue-tagged case is the regression test. |
-| "The framework makes this untestable" | Ask the human. They may know a trick, or the code should be restructured. |
-| "Adding `pragma: no cover` is faster / asking takes longer" | Exclusions require human approval. If you can fix it, fix it. If you can't, ask - don't reach for pragma instead of asking. |
-| "I'll update the report file after" | The report is a required artifact. Update it now; its Git disposition is a separate repository-policy decision. |
-| "The report must always be committed" / "The report must never be committed" | Neither rule comes from this skill. Follow explicit user and repository policy for tracking, staging, and commits. |
-| "Both branches do the same thing, testing one is enough" / "...so I'll test both" | Neither. If both branches do the same thing, the conditional is the defect: collapse it. The same goes for a defensive branch nothing can trigger. |
-| "The C++/JS/other-language code is a separate concern" / "I got 100% on the main language" | 100% of ONE language is not 100%. Every language in the repo needs its own coverage and lint tooling. |
-| "It's just a lint warning / a false positive" | Often the linter found something you missed - investigate before suppressing. Real false positives get restructured around or per-case suppressed with approval, never mass-suppressed. |
-| "Lint debt is pre-existing, not my problem" | Depends on mode. Maintain / close-the-gap: it's your problem - enter the Escalation Ladder. Best-effort: don't add to it, don't let the count grow, record + surface the baseline. |
-| "Running jbinspect / clang-tidy / mypy is too slow" | Run it anyway. "Slow" is not a step in the Escalation Ladder. If you must defer, raise it with the human - don't skip silently. |
-| "The project doesn't lint" | Did you check? `pyproject.toml`, `package.json`, `.clang-tidy`, `*.sln`, `.pre-commit-config.yaml`, CI workflows - verify before assuming. |
+| "That line is unreachable" | Delete it. Dead code is a bug, not an exception. |
+| "It's just error handling / platform-specific code" | Simulate real errors/platforms at the boundary and cover both branches; if the error cannot occur, delete the handler. |
+| "Coverage is 98%, close enough" | Find the uncovered lines: delete unneeded ones, otherwise cover them via the nearest existing test. |
+| "I'll add tests later" | Run the gate now. |
+| "This is just config/glue code" | Config and glue fail too; cover them via the entry point that uses them (usually widening an existing test). |
+| "Each uncovered line needs its own test" | A cluster of red lines is usually one untested path; default to one new case through the front door in an existing test. |
+| "Coverage is 100% and everything is green - done" | Step 6 is mandatory: consolidate the tests you added before stopping. |
+| "The user is waiting / consolidating can be a follow-up" | Follow-up consolidation never happens; folding fresh tests takes minutes. |
+| "Folding tests risks losing coverage, so leaving them is safer" | The pass requires proof: coverage unchanged at three decimals and each surviving case turns red when its line breaks. |
+| "Test-first means a new test function per behavior or per fix" | A parametrize case suffices. The assertion must fail before the change, including for a regression case; tag that case with its issue. |
+| "The framework makes this untestable" | Ask the human; they may know a trick or recommend restructuring. |
+| "Adding `pragma: no cover` is faster / asking takes longer" | Exclusions require explicit human approval; fix it or ask. |
+| "I'll update the report file after" | Update `TEST-REPORT.md` now; Git disposition is a separate repo-policy step. |
+| "The report must always be committed" / "The report must never be committed" | Neither comes from this skill; follow explicit user and repository policy. |
+| "Both branches do the same thing, testing one is enough" / "...so I'll test both" | Collapse identical branches or defensive branches nothing can trigger. |
+| "The C++/JS/other-language code is a separate concern" / "I got 100% on the main language" | Every language with production code in the repo requires its own coverage and lint tools. |
+| "It's just a lint warning / a false positive" | Investigate first; restructure around real false positives or suppress per-case with approval, never in bulk. |
+| "Lint debt is pre-existing, not my problem" | Maintain / close-the-gap: fix via the Escalation Ladder. Best-effort: hold the baseline and record + surface inherited debt. |
+| "Running jbinspect / clang-tidy / mypy is too slow" | Run it anyway; ask the human before deferring, never skip silently. |
+| "The project doesn't lint" | Check `pyproject.toml`, `package.json`, `.clang-tidy`, `*.sln`, `.pre-commit-config.yaml`, and CI workflows before assuming. |
 
 ## Red Flags - STOP and Reconsider
 
-- Reaching for `pragma: no cover` / `# noqa` / `eslint-disable` / `[SuppressMessage]` / `NOLINT` before attempting to test or restructure, or before asking the human
-- Claiming completion with uncovered lines or findings you haven't investigated
-- Assuming code is unreachable without verifying (it might be dead - delete it)
-- Batching all test-writing to the end
-- Treating `TEST-REPORT.md` as optional, or claiming completion without updating it
-- Inventing or overriding a `TEST-REPORT.md` commit policy instead of following explicit user and repository instructions
-- Skipping straight to step 4 or 5 of the escalation ladder
-- Writing tests that cover the line but don't test meaningful behavior - delete the test, then either cover the line through a behavior test that already exists or delete the line (`writing-tests`: the tick test)
-- Leaving a branch production needs unreached - or testing both branches of a conditional whose branches do the same thing
-- Adding a test function for a line an existing test could reach with one more case
-- Mocking a collaborator to raise an error it cannot raise in production, to turn a handler green
-- Keeping production code whose only callers are tests
-- Declaring done with new tests that differ from each other by one literal, or without stating the test delta
-- Declaring 100% coverage or "lint clean" when you only checked one language in a multi-language repo
-- Declaring "lint clean" without actually running the linter
+- Reaching for `pragma: no cover`, `# noqa`, `eslint-disable`, `[SuppressMessage]`, or `NOLINT` before trying to test/restructure or asking the human
+- Claiming completion with uninvestigated uncovered lines or lint findings
+- Assuming code is unreachable without verifying (delete confirmed dead code)
+- Batching test-writing to the end
+- Treating `TEST-REPORT.md` as optional or claiming completion before updating it
+- Inventing or overriding `TEST-REPORT.md` Git commit policy instead of following user and repository instructions
+- Skipping straight to step 4 or 5 of the Escalation Ladder
+- Writing line-ticking tests that ignore behavior - delete the test, then cover via an existing behavior test or delete the line (`writing-tests`: the tick test)
+- Leaving a needed branch unreached, or testing both sides of identical branches
+- Adding a new test function where one more case in an existing test reaches the line
+- Mocking an error a collaborator cannot raise in production just to turn a handler green
+- Keeping production code called only by tests
+- Declaring done with near-duplicate new tests differing by one literal, or without stating the test delta
+- Claiming 100% coverage or "lint clean" after checking only one language in a multi-language repo
+- Claiming "lint clean" without running the linter
 - Skipping the lint gate because "the project doesn't lint" without verifying via project config / CI
