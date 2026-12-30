@@ -10,6 +10,7 @@ from ..findings import Finding
 from ..proc import ProcResult, run_bounded
 from . import SectionResult, forge
 from .powershell import powershell_literal
+from .repos import COMMON_DIR, git_path, parent_worktrees, worktree_identity
 
 SECTION = "repos"
 MERGE_REF = "refs/remotes/origin/main"
@@ -28,24 +29,35 @@ def _git_entry(path: str) -> bool:
     return True
 
 
-def _review(worktree, branch, parent, dirty, status):
+def _review(worktree, branch, parent, dirty, status, *, identity_reason=""):
     dirty_text = "unknown" if dirty is None else str(dirty)
+    inspect = f"git -C {powershell_literal(worktree)}"
     return Finding(
         kind="worktree_needs_review",
         what=f"Worktree {os.path.basename(worktree)} ({branch}, status: {status}, dirty: {dirty_text})",
         path=worktree,
-        evidence=f"Parent: {parent}, branch: {branch}, dirty files: {dirty_text}, classification: {status}",
+        evidence=(
+            f"Parent: {parent}, branch: {branch}, dirty files: {dirty_text}, classification: {status}"
+            + (f"; {identity_reason}" if identity_reason else "")
+        ),
         recommendation="needs_human_judgment",
         confidence="medium",
-        rationale="Worktree has uncommitted changes or non-ancestor commits requiring diff review or squash-merge verification",
-        action_on_approval=f"git -C {powershell_literal(worktree)} status -sb; git -C {powershell_literal(worktree)} diff origin/main..HEAD --stat",
+        rationale=(
+            "Verify checkout identity before considering removal"
+            if identity_reason
+            else "Worktree has uncommitted changes or non-ancestor commits requiring diff review or squash-merge verification"
+        ),
+        action_on_approval=(
+            f"{inspect} status -sb; {inspect} "
+            + ("remote -v" if identity_reason else "diff origin/main..HEAD --stat")
+        ),
         section=SECTION,
         os="windows",
         classification="needs-judgment",
     )
 
 
-def _worktree(runner, environment, worktree, parent, token, trusted_url, opener):
+def _worktree_probes(runner, environment, worktree):
     remote_main = _git(
         runner, environment, worktree, "show-ref", "--verify", "--quiet", MERGE_REF
     )
@@ -54,18 +66,7 @@ def _worktree(runner, environment, worktree, parent, token, trusted_url, opener)
         and not remote_main.error
         and not remote_main.timed_out
     ):
-        summary = {
-            "path": worktree,
-            "parent_repo": parent,
-            "branch": "",
-            "dirty_files": None,
-            "classification": "blocked",
-        }
-        return (
-            summary,
-            _review(worktree, "", parent, None, "blocked"),
-            f"{worktree}: git show-ref --verify --quiet {MERGE_REF} failed",
-        )
+        return {}, f"{worktree}: git show-ref --verify --quiet {MERGE_REF} failed"
     commands = {
         "branch": ("rev-parse", "--abbrev-ref", "HEAD"),
         "branch_ref": ("symbolic-ref", "-q", "HEAD"),
@@ -77,7 +78,8 @@ def _worktree(runner, environment, worktree, parent, token, trusted_url, opener)
             "--untracked-files=all",
             "--ignore-submodules=none",
         ),
-        "lock": ("rev-parse", "--absolute-git-dir"),
+        "git_dir": ("rev-parse", "--absolute-git-dir"),
+        "common_dir": COMMON_DIR,
         "ancestry": ("merge-base", "--is-ancestor", "HEAD", "origin/main"),
     }
     if remote_main.exit_code == 1:
@@ -96,25 +98,48 @@ def _worktree(runner, environment, worktree, parent, token, trusted_url, opener)
         )
         if not result.ok and not legitimate:
             command = "git " + " ".join(commands[name])
-            summary = {
-                "path": worktree,
-                "parent_repo": parent,
-                "branch": "",
-                "dirty_files": None,
-                "classification": "blocked",
-            }
-            return (
-                summary,
-                _review(worktree, "", parent, None, "blocked"),
-                f"{worktree}: {command} failed",
-            )
-    branch = results["branch"].stdout.strip()
+            return {}, f"{worktree}: {command} failed"
+    return results, ""
+
+
+def _worktree(
+    runner, environment, worktree, parent, parent_state, token, trusted_url, opener
+):
+    results, failure = _worktree_probes(runner, environment, worktree)
+    branch, dirty = "", None
+    if failure:
+        classification, reason = "blocked", failure
+    else:
+        git_dir = git_path(results["git_dir"])
+        common_dir = git_path(results["common_dir"])
+        classification, reason = worktree_identity(
+            worktree, parent, parent_state, git_dir, common_dir
+        )
+        if classification == "blocked" and reason != parent_state.failure:
+            failure = f"{worktree}: {reason}"
+        if classification != "blocked":
+            branch = results["branch"].stdout.strip()
+            dirty = len(results["status"].stdout.splitlines())
+    if classification:
+        summary = {
+            "path": worktree,
+            "parent_repo": parent,
+            "branch": branch,
+            "dirty_files": dirty,
+            "classification": classification,
+        }
+        return (
+            summary,
+            _review(
+                worktree, branch, parent, dirty, classification, identity_reason=reason
+            ),
+            failure,
+        )
+
     branch_ref = results["branch_ref"].stdout.strip()
     tip = results["tip"].stdout.strip()
     merge_head = results["merge_head"].stdout.strip() if "merge_head" in results else ""
-    dirty = len(results["status"].stdout.splitlines())
-    git_dir = results["lock"].stdout.strip()
-    locked = bool(git_dir) and os.path.isfile(os.path.join(git_dir, "locked"))
+    locked = os.path.isfile(os.path.join(git_dir, "locked"))
     ancestor = results["ancestry"].ok if "ancestry" in results else False
     squash = False
     lookup_blocked = ""
@@ -417,6 +442,9 @@ def run(
         parent_repo = os.path.join(
             root, os.path.basename(parent).removesuffix("-worktrees")
         )
+        parent_state = parent_worktrees(runner, environment, parent_repo)
+        if parent_state.failure:
+            blocked.append(parent_state.failure)
         for worktree in children:
             if not os.path.isdir(worktree):
                 continue
@@ -435,6 +463,7 @@ def run(
                 environment,
                 worktree,
                 parent_repo,
+                parent_state,
                 forge_token,
                 trusted_forge_base_url,
                 forge_opener,

@@ -23,8 +23,11 @@ def _successful_runner(argv, *, timeout=15.0, env=None, cwd=None) -> ProcResult:
 def test_worktree_suggestions_round_trip_special_path_issue_159(
     tmp_path: Path, locked: bool
 ) -> None:
-    worktree = tmp_path / SPECIAL_PATH
-    git_directory = worktree / ".git"
+    repository = tmp_path / "repo"
+    worktree = tmp_path / "repo-worktrees" / SPECIAL_PATH
+    worktree.mkdir(parents=True)
+    common_directory = repository / ".git"
+    git_directory = common_directory / "worktrees" / "linked"
     git_directory.mkdir(parents=True)
     if locked:
         (git_directory / "locked").touch()
@@ -35,6 +38,16 @@ def test_worktree_suggestions_round_trip_special_path_issue_159(
         if "--absolute-git-dir" in argv:
             return ProcResult(
                 argv=tuple(argv), exit_code=0, stdout=f"{git_directory}\n"
+            )
+        if "--git-common-dir" in argv:
+            return ProcResult(
+                argv=tuple(argv), exit_code=0, stdout=f"{common_directory}\n"
+            )
+        if "-z" in argv:
+            return ProcResult(
+                argv=tuple(argv),
+                exit_code=0,
+                stdout=f"worktree {repository}\0HEAD head\0\0worktree {worktree}\0HEAD head\0\0",
             )
         return _successful_runner(argv, timeout=timeout, env=env, cwd=cwd)
 
@@ -80,25 +93,43 @@ def test_prunable_suggestion_round_trips_special_path_issue_159(
 def test_merged_clean_removal_names_the_parent_repository_issue_127(
     tmp_path: Path,
 ) -> None:
-    repository = "/srv/my $project"
-    worktree = "/srv/my $project-worktrees/merged $tree"
-    listing = f"worktree {repository}\nHEAD head\n\nworktree {worktree}\nHEAD head\n"
+    repository = tmp_path / "my $project"
+    worktree = tmp_path / "my $project-worktrees" / "merged $tree"
+    (repository / ".git").mkdir(parents=True)
+    listing = f"worktree {repository}\0HEAD head\0\0worktree {worktree}\0HEAD head\0\0"
 
     def runner(argv, *, timeout=15.0, env=None, cwd=None) -> ProcResult:
         if "status" in argv:
             return ProcResult(argv=tuple(argv), exit_code=0, stdout="")
-        if "list" in argv:
+        if argv == (
+            "git",
+            "-C",
+            str(repository),
+            "worktree",
+            "list",
+            "--porcelain",
+            "-z",
+        ):
             return ProcResult(argv=tuple(argv), exit_code=0, stdout=listing)
+        if "--absolute-git-dir" in argv:
+            return ProcResult(
+                argv=tuple(argv),
+                exit_code=0,
+                stdout=f"{repository / '.git' / 'worktrees' / 'merged'}\n",
+            )
+        if "--git-common-dir" in argv:
+            return ProcResult(
+                argv=tuple(argv), exit_code=0, stdout=f"{repository / '.git'}\n"
+            )
         return _successful_runner(argv, timeout=timeout, env=env, cwd=cwd)
 
     finding = repos._worktree_findings(
         runner,
         locations.Environment(os_name="linux", home=str(tmp_path), variables={}),
-        worktree,
+        str(worktree),
         "",
     )[0]
 
     assert finding.action_on_approval == (
-        "git -C '/srv/my $project' worktree remove --force "
-        "'/srv/my $project-worktrees/merged $tree'"
+        f"git -C '{repository}' worktree remove --force '{worktree}'"
     )
