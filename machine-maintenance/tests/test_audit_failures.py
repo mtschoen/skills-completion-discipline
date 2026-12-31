@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from mm import locations
+from mm import cli, locations
 from mm.sections import oshealth, processes
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
@@ -55,7 +55,6 @@ def _command_directory(root: Path) -> Path:
         (command_dir / name).symlink_to(source)
     (command_dir / "python3").symlink_to(sys.executable)
     _write_command(command_dir, "id", "printf '%s\\n' 1000")
-    _write_command(command_dir, "uname", "printf '%s\\n' Linux")
     _write_command(command_dir, "ps", "exit 0")
     return command_dir
 
@@ -66,14 +65,12 @@ def _write_command(command_dir: Path, name: str, body: str) -> None:
     command_path.chmod(0o755)
 
 
-def _run_audit(
-    output_dir: Path,
-    sections: str,
+def _audit_environment(
     command_dir: Path,
     home: Path,
     *,
     path: str | None = None,
-) -> subprocess.CompletedProcess[str]:
+) -> dict[str, str]:
     environment = {
         key: value for key, value in os.environ.items() if key not in CACHE_ENV_VARS
     }
@@ -86,6 +83,18 @@ def _run_audit(
             "XDG_DATA_HOME": str(home / ".local" / "share"),
         }
     )
+    return environment
+
+
+def _run_audit(
+    output_dir: Path,
+    sections: str,
+    command_dir: Path,
+    home: Path,
+    *,
+    path: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    environment = _audit_environment(command_dir, home, path=path)
     return subprocess.run(
         [
             sys.executable,
@@ -103,6 +112,43 @@ def _run_audit(
         timeout=PROCESS_TIMEOUT,
         env=environment,
         cwd=home,
+    )
+
+
+def _run_linux_audit(
+    monkeypatch: pytest.MonkeyPatch,
+    output_dir: Path,
+    sections: str,
+    command_dir: Path,
+    home: Path,
+) -> int:
+    environment = _audit_environment(command_dir, home)
+    for key in CACHE_ENV_VARS:
+        monkeypatch.delenv(key, raising=False)
+    for key in (
+        "HOME",
+        "GIT_CONFIG_NOSYSTEM",
+        "PATH",
+        "XDG_CACHE_HOME",
+        "XDG_DATA_HOME",
+    ):
+        monkeypatch.setenv(key, environment[key])
+    monkeypatch.chdir(home)
+    linux_environment = locations.Environment("linux", str(home), environment)
+    monkeypatch.setattr(
+        locations,
+        "host_environment",
+        lambda *_args, **_kwargs: linux_environment,
+    )
+    return cli.main(
+        [
+            "audit",
+            "--sections",
+            sections,
+            "--output-dir",
+            str(output_dir),
+            "--skip-elevated",
+        ]
     )
 
 
@@ -154,7 +200,11 @@ def _assert_check_category(
     ],
 )
 def test_systemd_failed_query_requires_successful_evidence(
-    tmp_path: Path, command_body: str, category: str, needle: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    command_body: str,
+    category: str,
+    needle: str,
 ) -> None:
     command_dir = _command_directory(tmp_path)
     _write_command(
@@ -163,9 +213,11 @@ def test_systemd_failed_query_requires_successful_evidence(
         f'if [ "$1" = --failed ]; then\n{command_body}\nelse\nexit 0\nfi',
     )
 
-    result = _run_audit(tmp_path / "out", "processes", command_dir, tmp_path)
+    exit_code = _run_linux_audit(
+        monkeypatch, tmp_path / "out", "processes", command_dir, tmp_path
+    )
 
-    assert result.returncode == 0, result.stderr
+    assert exit_code == 0
     _assert_check_category(
         tmp_path / "out",
         category,
@@ -208,14 +260,20 @@ def test_systemd_failed_query_requires_successful_evidence(
     ],
 )
 def test_journal_usage_requires_recognized_successful_output(
-    tmp_path: Path, command_body: str, category: str, needle: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    command_body: str,
+    category: str,
+    needle: str,
 ) -> None:
     command_dir = _command_directory(tmp_path)
     _write_command(command_dir, "journalctl", command_body)
 
-    result = _run_audit(tmp_path / "out", "disk", command_dir, tmp_path)
+    exit_code = _run_linux_audit(
+        monkeypatch, tmp_path / "out", "disk", command_dir, tmp_path
+    )
 
-    assert result.returncode == 0, result.stderr
+    assert exit_code == 0
     _assert_check_category(
         tmp_path / "out",
         category,
@@ -236,7 +294,13 @@ def test_failed_disk_measure_is_blocked_instead_of_zero_bytes(
     # measure.py replaces `du -sk`: a walk that raises reports blocked and never
     # a zero-byte clean claim. An unreadable inner directory makes it raise.
     command_dir = _command_directory(tmp_path)
-    uv_cache = tmp_path / ".cache" / "uv"
+    host_os = locations.host_environment().os_name
+    candidates = locations.CACHE_LOCATIONS["cache_uv"].candidates(host_os)
+    assert candidates
+    host_environment = locations.Environment(
+        host_os, str(tmp_path), _audit_environment(command_dir, tmp_path)
+    )
+    uv_cache = Path(locations.render(candidates[0], host_environment))
     uv_cache.mkdir(parents=True)
     locked = uv_cache / "locked"
     if category == "blocked":
@@ -270,14 +334,16 @@ def test_failed_disk_measure_is_blocked_instead_of_zero_bytes(
     ],
 )
 def test_failed_ps_probe_is_blocked_instead_of_no_orphans(
-    tmp_path: Path, ps_body: str, category: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ps_body: str, category: str
 ) -> None:
     command_dir = _command_directory(tmp_path)
     _write_command(command_dir, "ps", ps_body)
 
-    result = _run_audit(tmp_path / "out", "processes", command_dir, tmp_path)
+    exit_code = _run_linux_audit(
+        monkeypatch, tmp_path / "out", "processes", command_dir, tmp_path
+    )
 
-    assert result.returncode == 0, result.stderr
+    assert exit_code == 0
     clean, blocked, findings = _report_categories(tmp_path / "out")
     assert not [item for item in findings if item["kind"] == "orphan_processes"]
     if category == "blocked":
@@ -323,12 +389,16 @@ def test_git_safe_directory_distinguishes_no_value_from_fatal_error(
     assert raw["safe_directory_count"] == expected_count
 
 
-def test_missing_unix_commands_are_blocked_instead_of_clean(tmp_path: Path) -> None:
+def test_missing_unix_commands_are_blocked_instead_of_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     command_dir = _command_directory(tmp_path)
 
-    result = _run_audit(tmp_path / "out", "processes,disk,env", command_dir, tmp_path)
+    exit_code = _run_linux_audit(
+        monkeypatch, tmp_path / "out", "processes,disk,env", command_dir, tmp_path
+    )
 
-    assert result.returncode == 0, result.stderr
+    assert exit_code == 0
     clean, blocked, findings = _report_categories(tmp_path / "out")
     assert "systemctl --failed" in blocked
     assert "journalctl --disk-usage" in blocked

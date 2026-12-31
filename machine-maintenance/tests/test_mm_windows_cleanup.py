@@ -277,6 +277,7 @@ def test_recursive_delete_clears_read_only_files(
     target.mkdir()
     read_only = target / "read-only.txt"
     read_only.write_text("cache", encoding="utf-8")
+    read_only_stat = os.lstat(read_only)
     if kind == "cache_go_build":
         monkeypatch.setattr(
             locations,
@@ -289,14 +290,17 @@ def test_recursive_delete_clears_read_only_files(
     attempts = []
 
     def fail_read_only_once(path, *args, **kwargs):
-        full_path = Path(path)
-        if kwargs.get("dir_fd") is not None:
-            full_path = (
-                Path(os.readlink(f"/proc/self/fd/{kwargs['dir_fd']}")) / full_path
-            )
-        if full_path == read_only and not attempts:
-            attempts.append(full_path)
-            raise PermissionError(errno.EACCES, "read-only file", path)
+        if not attempts:
+            dir_fd = kwargs.get("dir_fd")
+            if dir_fd is not None:
+                is_target = os.path.samestat(
+                    os.lstat(path, dir_fd=dir_fd), read_only_stat
+                )
+            else:
+                is_target = Path(path) == read_only
+            if is_target:
+                attempts.append(path)
+                raise PermissionError(errno.EACCES, "read-only file", path)
         return real_unlink(path, *args, **kwargs)
 
     monkeypatch.setattr(os, "unlink", fail_read_only_once)
