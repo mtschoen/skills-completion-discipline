@@ -46,7 +46,12 @@ def _run_git(home: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
 
 
 def _create_merged_worktree(
-    home: Path, root: Path, name: str, *, worktree_leaf: str = "merged"
+    home: Path,
+    root: Path,
+    name: str,
+    *,
+    worktree_leaf: str = "merged",
+    worktree_parent: Path | None = None,
 ):
     repository = root / name
     _run_git(home, "init", "-b", "main", str(repository))
@@ -66,8 +71,8 @@ def _create_merged_worktree(
     _run_git(
         home, "-C", str(repository), "update-ref", "refs/remotes/origin/main", "HEAD"
     )
-    parent = root / f"{name}-worktrees"
-    parent.mkdir()
+    parent = worktree_parent or root / f"{name}-worktrees"
+    parent.mkdir(parents=True)
     worktree = parent / worktree_leaf
     _run_git(home, "-C", str(repository), "worktree", "add", "--detach", str(worktree))
     return worktree, parent

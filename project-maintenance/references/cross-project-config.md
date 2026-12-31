@@ -354,7 +354,7 @@ Shape, modelled on the reference implementation:
   `myrepo/myrepo-worktrees/init-verify`, and `git clean -n -ffxd` in `myrepo`
   then reports `Would remove myrepo-worktrees/`. Create the worktree as a
   sibling outside the repo instead - one level up with `../`, or at an absolute
-  path such as `~/<repo>-worktrees/init-verify` - never under the repo's own
+  path such as `~/.worktrees/<repo>/init-verify` - never under the repo's own
   working tree: `git worktree add --detach ../<repo>-worktrees/init-verify <branch>`
   run from the repository root (a branch cannot be checked out in two
   worktrees, hence `--detach`). Then, from that worktree, run the init script

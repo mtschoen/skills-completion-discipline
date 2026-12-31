@@ -16,10 +16,15 @@ from test_windows_audit_failures import (
 
 
 @pytest.fixture
-def divergent_worktree(tmp_path: Path) -> tuple[Path, Path, str]:
+def divergent_worktree(
+    tmp_path: Path, request: pytest.FixtureRequest
+) -> tuple[Path, Path, str]:
     home = tmp_path / "home"
     home.mkdir()
-    worktree, _ = _create_merged_worktree(home, home, "project")
+    bucket = getattr(request, "param", "project-worktrees")
+    worktree, _ = _create_merged_worktree(
+        home, home, "project", worktree_parent=home / bucket
+    )
     repository = home / "project"
     # Two sibling commits stand in for the PR tip and the squash commit.
     for path, message in ((repository, "squashed"), (worktree, "pull request")):
@@ -233,18 +238,37 @@ def test_forge_rejects_tip_merged_only_to_another_branch(
 
 
 @pytest.mark.parametrize(
-    ("forge_response", "classification"),
+    ("divergent_worktree", "forge_response", "classification"),
     [
-        pytest.param("failure", "blocked", id="forge-outage-issue-92"),
-        pytest.param("missing-head", "blocked", id="missing-local-head"),
-        pytest.param("unfetched-merge", "blocked", id="unfetched-merge-issue-92"),
         pytest.param(
+            "project-worktrees", "failure", "blocked", id="forge-outage-issue-92"
+        ),
+        pytest.param(
+            "project-worktrees", "missing-head", "blocked", id="missing-local-head"
+        ),
+        pytest.param(
+            "project-worktrees",
+            "unfetched-merge",
+            "blocked",
+            id="unfetched-merge-issue-92",
+        ),
+        pytest.param(
+            "project-worktrees",
             "proven-before-outage",
             "merged-safe-to-remove",
             id="proof-after-unfetched-merge-before-outage-issue-92",
         ),
-        pytest.param("empty", "unmerged-WIP", id="successful-no-match"),
+        pytest.param(
+            ".worktrees/project",
+            "proven-before-outage",
+            "merged-safe-to-remove",
+            id="home-layout-issue-8417",
+        ),
+        pytest.param(
+            "project-worktrees", "empty", "unmerged-WIP", id="successful-no-match"
+        ),
     ],
+    indirect=["divergent_worktree"],
 )
 def test_audit_reports_forge_lookup_outcome(
     tmp_path: Path,

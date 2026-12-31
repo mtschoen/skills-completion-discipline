@@ -7,7 +7,7 @@ from mm import locations
 from mm.proc import ProcResult
 from mm.sections import repos
 
-pytestmark = pytest.mark.skipif(
+requires_double_quotes_in_path = pytest.mark.skipif(
     sys.platform == "win32",
     reason="Windows file systems forbid a double quote in a path name",
 )
@@ -19,6 +19,7 @@ def _successful_runner(argv, *, timeout=15.0, env=None, cwd=None) -> ProcResult:
     return ProcResult(argv=tuple(argv), exit_code=0, stdout="head\n")
 
 
+@requires_double_quotes_in_path
 @pytest.mark.parametrize("locked", [False, True], ids=["review", "locked"])
 def test_worktree_suggestions_round_trip_special_path_issue_159(
     tmp_path: Path, locked: bool
@@ -65,6 +66,7 @@ def test_worktree_suggestions_round_trip_special_path_issue_159(
     )
 
 
+@requires_double_quotes_in_path
 def test_prunable_suggestion_round_trips_special_path_issue_159(
     tmp_path: Path,
 ) -> None:
@@ -90,11 +92,19 @@ def test_prunable_suggestion_round_trips_special_path_issue_159(
     ]
 
 
+@pytest.mark.parametrize(
+    "bucket",
+    [
+        pytest.param("my $project-worktrees", id="sibling"),
+        pytest.param(".worktrees/my $project", id="home-layout-issue-8417"),
+    ],
+)
 def test_merged_clean_removal_names_the_parent_repository_issue_127(
-    tmp_path: Path,
+    tmp_path: Path, bucket: str
 ) -> None:
     repository = tmp_path / "my $project"
-    worktree = tmp_path / "my $project-worktrees" / "merged $tree"
+    worktree = tmp_path / bucket / "merged $tree"
+    worktree.mkdir(parents=True)
     (repository / ".git").mkdir(parents=True)
     listing = f"worktree {repository}\0HEAD head\0\0worktree {worktree}\0HEAD head\0\0"
 
@@ -123,13 +133,13 @@ def test_merged_clean_removal_names_the_parent_repository_issue_127(
             )
         return _successful_runner(argv, timeout=timeout, env=env, cwd=cwd)
 
-    finding = repos._worktree_findings(
-        runner,
+    result = repos.run(
         locations.Environment(os_name="linux", home=str(tmp_path), variables={}),
-        str(worktree),
-        "",
-    )[0]
+        runner=runner,
+    )
 
+    (finding,) = result.findings
+    assert (finding.kind, finding.path) == ("worktree_merged_clean", str(worktree))
     assert finding.action_on_approval == (
         f"git -C '{repository}' worktree remove --force '{worktree}'"
     )

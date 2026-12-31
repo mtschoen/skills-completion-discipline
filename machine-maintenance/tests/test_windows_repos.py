@@ -44,7 +44,7 @@ def environment(home: Path):
     )
 
 
-def merged_worktree(home: Path, name="repo"):
+def merged_worktree(home: Path, name="repo", *, bucket=None):
     repository = home / name
     git(home, "init", "-b", "main", str(repository))
     git(
@@ -61,8 +61,8 @@ def merged_worktree(home: Path, name="repo"):
         "initial",
     )
     git(home, "-C", str(repository), "update-ref", "refs/remotes/origin/main", "HEAD")
-    parent = home / f"{name}-worktrees"
-    parent.mkdir()
+    parent = home / (bucket or f"{name}-worktrees")
+    parent.mkdir(parents=True)
     worktree = parent / "merged"
     git(home, "-C", str(repository), "worktree", "add", "--detach", str(worktree))
     return repository, worktree
@@ -86,16 +86,25 @@ def test_repo_census_and_merged_worktree_evidence(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("os_name", ["linux", "windows"])
+@pytest.mark.parametrize(
+    ("bucket", "absent_bucket"),
+    [
+        pytest.param("repo-worktrees", "absent-worktrees", id="sibling"),
+        pytest.param(
+            ".worktrees/repo", ".worktrees/absent", id="home-layout-issue-8417"
+        ),
+    ],
+)
 def test_only_registered_linked_worktrees_are_safe_issue_191(
-    tmp_path: Path, os_name: str
+    tmp_path: Path, os_name: str, bucket: str, absent_bucket: str
 ) -> None:
     home = tmp_path / "home"
     home.mkdir()
-    repository, linked = merged_worktree(home)
+    repository, linked = merged_worktree(home, bucket=bucket)
     clones = [
         linked.parent / "clone",
         linked.parent / "separate",
-        home / "absent-worktrees" / "clone",
+        home / absent_bucket / "clone",
     ]
     clones[-1].parent.mkdir()
     for clone in clones:
@@ -171,9 +180,19 @@ def test_suggested_command_preserves_powershell_metacharacters(tmp_path: Path) -
     assert repository.exists()
 
 
-def test_empty_parent_and_temp_checkouts_are_counted(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "bucket",
+    [
+        pytest.param("empty-worktrees", id="sibling"),
+        pytest.param(".worktrees/empty", id="home-layout-issue-8417"),
+    ],
+)
+def test_empty_parent_and_temp_checkouts_are_counted(
+    tmp_path: Path, bucket: str
+) -> None:
     home = tmp_path / "home"
-    (home / "empty-worktrees").mkdir(parents=True)
+    empty_parent = home / bucket
+    empty_parent.mkdir(parents=True)
     temp = tmp_path / "local" / "Temp"
     (temp / "stray" / ".git").mkdir(parents=True)
     env = locations.Environment(
@@ -188,6 +207,10 @@ def test_empty_parent_and_temp_checkouts_are_counted(tmp_path: Path) -> None:
         "worktree_empty_parent",
         "temp_stray_git_dirs",
     }
+    empty = next(
+        item for item in result.findings if item.kind == "worktree_empty_parent"
+    )
+    assert (empty.path, empty.precondition) == (str(empty_parent), "dir_empty")
 
 
 def test_corrupt_repository_is_finding_not_clean(tmp_path: Path) -> None:
@@ -232,15 +255,66 @@ def fake_git(failure="", *, worktree=None, parent=None, output=None):
     return run
 
 
-def fake_checkout(tmp_path: Path):
+def fake_checkout(tmp_path: Path, bucket="repo-worktrees"):
     home = tmp_path / "home"
-    worktree = home / "repo-worktrees" / "wt"
+    worktree = home / bucket / "wt"
     worktree.mkdir(parents=True)
     parent = home / "repo"
     git_dir = parent / ".git" / "worktrees" / "wt"
     git_dir.mkdir(parents=True)
     (worktree / ".git").write_text(f"gitdir: {git_dir}\n", encoding="utf-8")
     return home, parent, worktree
+
+
+@pytest.mark.parametrize("os_name", ["linux", "windows"])
+@pytest.mark.parametrize(
+    "bucket",
+    [
+        pytest.param("repo-worktrees", id="sibling"),
+        pytest.param(".worktrees/repo", id="home-layout-issue-8417"),
+    ],
+)
+def test_locked_worktree_needs_review_without_descending_into_it(
+    tmp_path: Path, os_name: str, bucket: str
+) -> None:
+    home, parent, worktree = fake_checkout(tmp_path, bucket)
+    (parent / ".git" / "worktrees" / "wt" / "locked").touch()
+    (worktree / "nested" / ".git").mkdir(parents=True)
+
+    result = repos.run(
+        locations.Environment(os_name, str(home), environment(home).variables),
+        runner=fake_git(parent=parent, worktree=worktree),
+    )
+
+    assert result.raw["stale_worktree_count"] == 1
+    assert [(item.path, item.kind) for item in result.findings] == [
+        (str(worktree), "worktree_needs_review")
+    ]
+    assert "locked" in result.findings[0].what.lower()
+
+
+@pytest.mark.parametrize("os_name", ["linux", "windows"])
+@pytest.mark.parametrize(
+    "bucket",
+    [
+        pytest.param("missing-worktrees", id="sibling"),
+        pytest.param(".worktrees/missing", id="home-layout-issue-8417"),
+    ],
+)
+def test_linked_worktree_with_missing_parent_needs_review(
+    tmp_path: Path, os_name: str, bucket: str
+) -> None:
+    home, repository, worktree = fake_checkout(tmp_path, bucket)
+
+    result = repos.run(
+        locations.Environment(os_name, str(home), environment(home).variables),
+        runner=fake_git(parent=repository, worktree=worktree),
+    )
+
+    assert [(item.path, item.kind) for item in result.findings] == [
+        (str(worktree), "worktree_needs_review")
+    ]
+    assert repr(str(home / "missing")) in result.findings[0].evidence
 
 
 def worktree_result(tmp_path: Path, failure=""):

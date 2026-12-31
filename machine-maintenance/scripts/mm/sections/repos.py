@@ -1,7 +1,7 @@
 """The repos section: repository enumeration and worktree classification.
 
-One-level walks under each repo root follow the sibling ``*-worktrees`` parent
-convention. Worktrees receive locked, merged-clean or needs-review
+Worktree discovery covers ``~/.worktrees/<repo>/<task>`` and older sibling
+``<repo>-worktrees/<task>`` folders. Worktrees receive locked, merged-clean or needs-review
 classification with merge evidence that the cleanup guard re-checks before
 removal. Failed identity and registration probes on Git checkouts block
 automatic removal.
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import os
 import shlex
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from .. import locations
@@ -23,6 +23,7 @@ from ..proc import ProcResult, run_bounded
 from . import SectionResult
 
 SECTION = "repos"
+HOME_WORKTREES = ".worktrees"
 WORKTREE_SUFFIX = "-worktrees"
 MERGE_REF = "refs/remotes/origin/main"
 COMMON_DIR = ("rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -183,6 +184,18 @@ def _child_dirs(root: str) -> list[str]:
         for name in names
         if os.path.isdir(os.path.join(root, name))
     )
+
+
+def _repository_entries(root: str, home_worktrees: str) -> Iterator[tuple[str, str]]:
+    """Yield each checkout or worktree bucket, with a parent repo for buckets."""
+    for child in _child_dirs(root):
+        if os.path.abspath(child) == home_worktrees:
+            for bucket in _child_dirs(child):
+                yield bucket, os.path.join(root, os.path.basename(bucket))
+        elif os.path.basename(child).endswith(WORKTREE_SUFFIX):
+            yield child, child.removesuffix(WORKTREE_SUFFIX)
+        else:
+            yield child, ""
 
 
 def _unix_worktree_identity(
@@ -383,6 +396,7 @@ def run(
     roots = [part.strip() for part in repo_roots.split(",") if part.strip()]
     if not roots:
         roots = [environment.home]
+    home_worktrees = os.path.join(os.path.abspath(environment.home), HOME_WORKTREES)
     findings: list[Finding] = []
     blocked: list[str] = []
     repo_count = 0
@@ -390,12 +404,11 @@ def run(
     for root in roots:
         if not os.path.isdir(root):
             continue
-        for child in _child_dirs(root):
-            if os.path.basename(child).endswith(WORKTREE_SUFFIX):
+        for child, parent_repo in _repository_entries(root, home_worktrees):
+            if parent_repo:
                 worktrees = _child_dirs(child)
                 if not worktrees:
                     continue
-                parent_repo = child.removesuffix(WORKTREE_SUFFIX)
                 parent_state = parent_worktrees(runner, environment, parent_repo)
                 if parent_state.failure:
                     blocked.append(parent_state.failure)

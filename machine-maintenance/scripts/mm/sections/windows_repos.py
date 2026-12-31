@@ -10,7 +10,14 @@ from ..findings import Finding
 from ..proc import ProcResult, run_bounded
 from . import SectionResult, forge
 from .powershell import powershell_literal
-from .repos import COMMON_DIR, git_path, parent_worktrees, worktree_identity
+from .repos import (
+    COMMON_DIR,
+    HOME_WORKTREES,
+    WORKTREE_SUFFIX,
+    git_path,
+    parent_worktrees,
+    worktree_identity,
+)
 
 SECTION = "repos"
 MERGE_REF = "refs/remotes/origin/main"
@@ -362,6 +369,7 @@ def run(
     roots = [part.strip() for part in repo_roots.split(",") if part.strip()] or [
         environment.home
     ]
+    home_worktrees = os.path.join(os.path.abspath(environment.home), HOME_WORKTREES)
     effective_roots = set()
     repositories = set()
     worktree_parents = []
@@ -384,12 +392,21 @@ def run(
         for child in children:
             if not os.path.isdir(child):
                 continue
-            if child.endswith("-worktrees"):
+            if child.endswith(WORKTREE_SUFFIX):
                 if child.casefold() not in parent_keys:
                     parent_keys.add(child.casefold())
-                    worktree_parents.append((child, full))
+                    worktree_parents.append(
+                        (child, child.removesuffix(WORKTREE_SUFFIX))
+                    )
                 continue
             try:
+                if child.casefold() == home_worktrees.casefold():
+                    worktree_parents.extend(
+                        (bucket, os.path.join(full, os.path.basename(bucket)))
+                        for bucket in _children(child)
+                        if os.path.isdir(bucket)
+                    )
+                    continue
                 has_git = _git_entry(child)
             except FileNotFoundError:
                 has_git = False
@@ -413,7 +430,7 @@ def run(
         stale += summary["prunable_wts"]
         gone_total += summary["gone_branches"]
         master_count += summary["branch"] == "master"
-    for parent, root in worktree_parents:
+    for parent, parent_repo in worktree_parents:
         try:
             children = _children(parent)
         except OSError as exc:
@@ -430,7 +447,7 @@ def run(
                     evidence=f"{parent} contains 0 entries",
                     recommendation="delete",
                     confidence="high",
-                    rationale="Empty *-worktrees container left after worktree removal",
+                    rationale="Empty worktree container left after worktree removal",
                     action_on_approval=f"Remove-Item -LiteralPath {powershell_literal(parent)} -Force",
                     section=SECTION,
                     os="windows",
@@ -439,9 +456,6 @@ def run(
                 )
             )
             continue
-        parent_repo = os.path.join(
-            root, os.path.basename(parent).removesuffix("-worktrees")
-        )
         parent_state = parent_worktrees(runner, environment, parent_repo)
         if parent_state.failure:
             blocked.append(parent_state.failure)
