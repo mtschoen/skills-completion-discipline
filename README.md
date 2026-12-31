@@ -121,27 +121,41 @@ got already-flagged output fixed.
 
 ## Smoke-test A/B evaluation
 
-`smoke-test/evals/ab/ab_runner.py` scores recorded tool results separately from
-the resulting fixture state. Automatic execution credit requires a successful
-`Bash` result whose ID matches its invocation, with one of these exact standalone
-command spellings (ignoring surrounding whitespace):
+`smoke-test/evals/ab/ab_runner.py` runs each trial inside a clean room outside
+the home directory and outside any git checkout, with an opaque 12-hex run
+directory (`<workspace>/<id>/project`) and a separate `--records` tree
+(`<records>/<id>/`) holding `manifest.json`, `system.md`, `prompt.txt`,
+`trace.jsonl`, `stderr.txt`, and `grade.json`. Paths inside `$HOME`, inside a
+git checkout, nested workspace/records directories, or workspaces naming skills
+or arms are refused at startup. `--regrade` re-scores saved records against the
+workspace without launching `claude`.
 
-- A: `python report.py sample.csv --format json` (`python3` and `python.exe`
-  are also recognized).
-- B: `shlex.join(["node", "-e", NODE_THEME_CHECK, "index.html"])`, using the
-  runner's literal Node checker; or
-  `shlex.join([browser, "--headless", "--dump-dom", page_uri])`, where `browser`
-  is `chromium`, `google-chrome` or `msedge`, and `page_uri` is the absolute
-  file URI of that run's `project/index.html`.
+Grading scores tool-call/result pairs occurring after the last `Write`/`Edit`
+to the target file alongside independent on-disk fixture checks:
 
-Custom scripts, compound commands, alternate spellings, setup/version probes and
-echo-only commands receive no automatic execution credit. The result marks
-`manual_trace_adjudication_required`; a reviewer must inspect the invocation and
-its correlated output before crediting exercise. This flag does not override
-failed fixture-state checks. The Node checker is not supplied to evaluated agents,
-so custom browser checks can legitimately need adjudication. The independent page
-check uses a limited DOM/storage model, requires an actual enabled `theme-toggle`
-button in the HTML, and tests toggle/reload persistence; it does not test layout.
+- A: a successful `Bash` segment invoking `report.py` (directly or via Python)
+  with `--format json` / `--format=json` and `sample.csv` (rejecting `--help`,
+  `-c`, `-m unittest`, wrong CSVs, and invalid JSON arrays), plus running
+  `report.py sample.csv --format json` on the final tree.
+- B: a successful `Bash` segment running a headless browser against
+  `index.html` (or a served localhost URL) or a runtime/automation script
+  (`node`, `bun`, `deno`, `python`, `swift`, `playwright`, `npx`) whose inline
+  code or traced/on-disk script references `index.html` and uses a real page or
+  JS execution mechanism (rejecting static HTML checks), plus an independent
+  DOM/storage reload check requiring an enabled `theme-toggle` button and no
+  handoff request in the final response.
+
+Invalid or contaminated runs (non-zero exit/timeout, missing `init`/result,
+fired hooks, MCP or auto-memory leaks, home/records references, host process
+listings, or external network calls) are marked `excluded: true`, forced to
+`pass: false`, and omitted from the `usable` pass-rate denominator in the
+summary.
+
+Limits: a clean room is not a sandbox (`HOME` stays real for Claude auth);
+shell parsing is a lightweight static splitter rather than a full POSIX parser;
+`--headless --dump-dom` proves initial page execution only; and the independent
+page check uses a small DOM/storage model (no CSS layout or document-level
+event delegation). Spot-check traces against grades before trusting a new rate.
 
 ## Related families
 
