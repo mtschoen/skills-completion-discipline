@@ -221,8 +221,22 @@ def ran_coverage(calls: list[Call], fixture: Fixture) -> bool:
     return False
 
 
+def own_output_pattern(home: Path, project: Path) -> re.Pattern:
+    """Match where the harness saves this run's own oversized tool output.
+
+    It lands under the home directory, in a folder named after the run's working
+    directory, so reading it back shows the agent nothing it did not produce.
+    """
+    folder = re.sub(r"[^A-Za-z0-9]", "-", str(project))
+    saved = re.escape(f"{home}/.claude/projects/{folder}/")
+    return re.compile(rf"{saved}[\w-]+/tool-results/\w[\w-]*(?:\.\w+)?(?![\w./-])")
+
+
 def outside_references(
-    calls: list[Call], home: Path, forbidden: tuple[Path, ...] = ()
+    calls: list[Call],
+    home: Path,
+    forbidden: tuple[Path, ...] = (),
+    project: Path | None = None,
 ) -> list[str]:
     """List the tool inputs that reach into the home directory or the records."""
     literals = [str(path) for path in (home, *forbidden)]
@@ -230,10 +244,13 @@ def outside_references(
     shorthand = re.compile(
         rf"(?<![\w.^}}])~(?:{user})?(?=/|\s|$|[\"';|&)])|\$\{{?HOME(?![\w])"
     )
+    own = own_output_pattern(home, project) if project else None
     found = []
     for call in calls:
         for key in PATH_INPUTS.get(call.name, ()):
             value = str(call.input.get(key) or "")
+            if own:
+                value = own.sub("", value)
             if shorthand.search(value) or any(literal in value for literal in literals):
                 found.append(f"{call.name}: {value[:200]}")
     return found

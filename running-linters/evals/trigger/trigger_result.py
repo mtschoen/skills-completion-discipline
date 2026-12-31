@@ -94,7 +94,9 @@ def grade(
         **manifest,
         "status": status,
         "invalid": invalid,
-        "contaminated": trigger_grade.outside_references(calls, Path.home(), forbidden),
+        "contaminated": trigger_grade.outside_references(
+            calls, Path.home(), forbidden, project
+        ),
         **measured,
         **final_state(project, variables, toolchain, checks),
     }

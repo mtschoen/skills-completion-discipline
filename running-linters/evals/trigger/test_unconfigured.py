@@ -145,3 +145,23 @@ def test_only_instructed_arms_get_an_instruction():
     assert trigger_room.INSTRUCTED_ARMS == {"global-line", "both"}
     assert trigger_room.ARM_SKILLS["global-line"] == []
     assert trigger_room.ARM_SKILLS["skill"] == trigger_room.ARM_SKILLS["both"]
+
+
+SAVED = "/people/someone/.claude/projects/-rooms-abc-project/1a-2b/tool-results/x1.txt"
+
+
+@pytest.mark.parametrize(
+    ("path", "flagged"),
+    [
+        (SAVED, False),
+        (SAVED.replace("-rooms-abc-project", "-rooms-def-project"), True),
+        (SAVED.replace("x1.txt", "../../../notes.md"), True),
+        ("/people/someone/.claude/CLAUDE.md", True),
+    ],
+)
+def test_reading_back_own_saved_output_is_not_contamination(path, flagged):
+    call = trigger_grade.Call("Read", {"file_path": path}, "", False)
+    found = trigger_grade.outside_references(
+        [call], Path("/people/someone"), project=Path(PROJECT)
+    )
+    assert bool(found) is flagged
