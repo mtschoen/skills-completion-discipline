@@ -75,6 +75,59 @@ CLAUDE_ARGUMENTS = [
     "--no-session-persistence",
 ]
 STOP_MARKERS = ("Not logged in", "usage limit", "rate limit", "hit your limit")
+GRADE_ERRORS = (ValueError, OSError, KeyError, RuntimeError, subprocess.SubprocessError)
+
+
+def _table_marker(fixture: trigger_room.Fixture) -> dict:
+    """Return the key that routes an invalid grade into its fixture's summary table."""
+    if fixture.scoring == "findings":
+        return {"verdict": None, "ran_scan": False}
+    if fixture.scoring == "unconfigured":
+        return {"ran_scan": False}
+    if fixture.scoring != "lint":
+        return {"ran_full_scan": False}
+    return {}
+
+
+def grade_run(
+    manifest: dict,
+    fixture: trigger_room.Fixture,
+    project: Path,
+    records: Path,
+    status: str,
+    seconds: float | None,
+    options: argparse.Namespace,
+    variables: dict[str, str],
+) -> dict:
+    """Grade one run and write grade.json, recording an invalid row if grading raises."""
+    try:
+        result = trigger_result.grade(
+            manifest,
+            fixture,
+            project,
+            records,
+            status,
+            options.operator_skills,
+            (options.records,),
+            variables,
+            options.toolchain,
+        )
+    except GRADE_ERRORS as exc:
+        invalid = [
+            *([] if status == "ok" else [status]),
+            f"grade failed: {type(exc).__name__}: {exc}",
+        ]
+        result = {
+            **manifest,
+            "status": status,
+            "invalid": invalid,
+            "contaminated": [],
+            "skills_loaded": [],
+            **_table_marker(fixture),
+        }
+    result["seconds"] = seconds
+    (records / "grade.json").write_text(json.dumps(result, indent=1), encoding=UTF8)
+    return result
 
 
 def run_one(arm: str, options: argparse.Namespace, stop: threading.Event) -> None:
@@ -137,20 +190,15 @@ def run_one(arm: str, options: argparse.Namespace, stop: threading.Event) -> Non
         except subprocess.TimeoutExpired:
             status = "timeout"
     seconds = round(time.monotonic() - started, 1)
-    result = trigger_result.grade(
+    result = grade_run(
         manifest,
         fixture,
         room.project,
         room.records,
         status,
-        options.operator_skills,
-        (options.records,),
+        seconds,
+        options,
         variables,
-        options.toolchain,
-    )
-    result["seconds"] = seconds
-    (room.records / "grade.json").write_text(
-        json.dumps(result, indent=1), encoding=UTF8
     )
     invalid = result["invalid"]
     if any(marker in reason for reason in invalid for marker in STOP_MARKERS):
@@ -163,28 +211,69 @@ def regrade(options: argparse.Namespace) -> None:
     variables = trigger_room.environment(
         options.workspace, options.toolchain, Path.home()
     )
-    for path in sorted(options.records.glob("*/grade.json")):
-        previous = json.loads(path.read_text(encoding=UTF8))
-        fixture = trigger_room.load_fixture(
-            Path(__file__).resolve().parent / "fixtures" / previous["fixture"]
+    run_dirs = sorted(
+        {path.parent for path in options.records.glob("*/manifest.json")}
+        | {path.parent for path in options.records.glob("*/grade.json")}
+    )
+    entries: list[tuple[Path, dict, trigger_room.Fixture, str, float | None]] = []
+    probed = False
+    installed_version: str | None = None
+    for run_dir in run_dirs:
+        manifest_path = run_dir / "manifest.json"
+        grade_path = run_dir / "grade.json"
+        previous = (
+            json.loads(grade_path.read_text(encoding=UTF8))
+            if grade_path.is_file()
+            else {}
         )
-        result = trigger_result.grade(
-            {
+        if manifest_path.is_file():
+            manifest = json.loads(manifest_path.read_text(encoding=UTF8))
+        else:
+            manifest = {
                 key: previous[key]
                 for key in ("id", "fixture", "arm", "revision", "scanner_version")
                 if key in previous
-            },
-            fixture,
-            options.workspace / previous["id"] / "project",
-            path.parent,
-            previous.get("status", "ok"),
-            options.operator_skills,
-            (options.records,),
-            variables,
-            options.toolchain,
+            }
+        fixture = trigger_room.load_fixture(
+            Path(__file__).resolve().parent / "fixtures" / manifest["fixture"]
         )
-        result["seconds"] = previous.get("seconds")
-        path.write_text(json.dumps(result, indent=1), encoding=UTF8)
+        pinned_versions = {
+            version
+            for version in (manifest.get("scanner_version"), fixture.scanner_version)
+            if version
+        }
+        if pinned_versions:
+            if not probed:
+                installed_version = trigger_room.installed_scanner_version(
+                    options.toolchain
+                )
+                probed = True
+            for pinned in sorted(pinned_versions):
+                if installed_version != pinned:
+                    raise SystemExit(
+                        f"toolchain aislop is {installed_version}, "
+                        f"record {manifest['id']} ({fixture.name}) pins {pinned}"
+                    )
+        entries.append(
+            (
+                run_dir,
+                manifest,
+                fixture,
+                previous.get("status", "ok"),
+                previous.get("seconds"),
+            )
+        )
+    for run_dir, manifest, fixture, status, seconds in entries:
+        grade_run(
+            manifest,
+            fixture,
+            options.workspace / manifest["id"] / "project",
+            run_dir,
+            status,
+            seconds,
+            options,
+            variables,
+        )
 
 
 def parse_options(arguments: list[str] | None) -> argparse.Namespace:
@@ -221,7 +310,7 @@ def parse_options(arguments: list[str] | None) -> argparse.Namespace:
     options.arms = options.arms or ",".join(fixture.arms)
     if unknown := set(options.arms.split(",")) - set(fixture.arms):
         parser.error(f"fixture {fixture.name} has no arm {sorted(unknown)}")
-    if fixture.scanner_version and not options.regrade:
+    if fixture.scanner_version:
         found = trigger_room.installed_scanner_version(options.toolchain)
         if found != fixture.scanner_version:
             parser.error(

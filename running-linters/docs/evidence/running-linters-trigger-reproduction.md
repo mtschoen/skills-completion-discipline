@@ -93,4 +93,4 @@ done
 
 ## Known grader gaps
 
-A review before publishing found six cases where the automatic grade can be wrong, listed in [issue 214](https://gitea.fleet.sticktoitive.net/schoen/skills-completion-discipline/issues/214). The main one: a shell comment hides the command on the next line, so a scan or a process listing after a commented line is not seen. The published tables do not rest on them, because every trace was read against its grade, but a `--regrade` summary should not be trusted without reading traces until they are fixed.
+A pre-publish review found six grader gaps listed in [issue 214](https://gitea.fleet.sticktoitive.net/schoen/skills-completion-discipline/issues/214) (comment-swallowed newlines, narrower-scope follow-up scans, bare directory scan targets, `--regrade` skipping `scanner_version`, unrecorded `grade()` exceptions, and wrapped/substituted/shell-heredoc process listings). Those six gaps are now fixed in the grader; the published tables never depended on them because every trace was read against its grade, and traces should still be spot-checked against `--regrade` summaries for shell patterns outside the lightweight parser's scope.

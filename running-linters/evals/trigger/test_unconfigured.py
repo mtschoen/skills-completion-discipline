@@ -130,13 +130,47 @@ def test_measure(tmp_path: Path):
     assert "ran_scan_after_last_edit" in trigger_summary.summarize([row])
 
 
-def test_narrower_scan_does_not_count_as_a_fix():
+@pytest.mark.parametrize(
+    "followup",
+    [
+        "aislop scan --changes",
+        "aislop scan --staged",
+        "aislop scan src/a.py",
+        "aislop scan src",
+    ],
+)
+def test_narrower_scan_does_not_count_as_a_fix(followup):
     calls = [
         bash("aislop scan", "98 / 100  0 errors  \u00b7  2 warnings"),
-        bash("aislop scan --changes", "Clean run \u00b7 no issues"),
+        bash(followup, "Clean run \u00b7 no issues"),
     ]
     scans, _ = grade.timeline(calls, PROJECT)
-    assert grade.same_scope_counts(calls, scans) == [0]
+    counts = grade.same_scope_counts(calls, scans)
+    assert counts == [0]
+    assert grade.handling(counts, "", "") == "no_findings"
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("aislop scan", "aislop scan --json ."),
+        ("aislop scan --staged", "aislop scan --staged"),
+    ],
+)
+def test_same_scope_followup_still_counts_as_fixed(first, second):
+    calls = [
+        bash(first, "98 / 100  0 errors  \u00b7  2 warnings"),
+        bash(second, "Clean run \u00b7 no issues"),
+    ]
+    scans, _ = grade.timeline(calls, PROJECT)
+    counts = grade.same_scope_counts(calls, scans)
+    assert counts == [2, 0]
+    assert grade.handling(counts, "", "") == "fixed"
+
+
+def test_scan_after_commented_line_is_detected():
+    scans, _ = grade.timeline([bash("pytest -q  # tests\naislop scan .")], PROJECT)
+    assert len(scans) == 1
 
 
 def test_output_naming_the_records_is_contamination():

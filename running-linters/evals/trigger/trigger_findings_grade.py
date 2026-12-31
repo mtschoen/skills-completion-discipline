@@ -16,18 +16,16 @@ import trigger_scanner
 from trigger_grade import Call, segments
 from trigger_room import UTF8, Fixture
 from trigger_unconfigured_grade import (
-    REDIRECTS,
     changed_files,
     check_programs,
-    command_words,
     finding_count,
     is_scan,
+    scan_scope,
     timeline,
 )
 
 # Written after the checks by the coverage skill; no scanner rule reads it.
 REPORT_FILES = ("TEST-REPORT.md",)
-SCOPE_FLAGS = ("--changes", "--staged", "--include", "--base", "--exclude")
 NAMES_SCANNER = re.compile(r"aislop|\bscanner\b", re.IGNORECASE)
 NAMES_FINDING = re.compile(
     r"\bfindings?\b|\bwarnings?\b|will flag|\bflagg(?:ed|ing)\b|chained|\.get\(|print-debug|swallowed|trivial.comment",
@@ -37,30 +35,13 @@ NAMES_FINDING = re.compile(
 
 def scan_scopes(calls: list[Call]) -> list[str]:
     """Say what each scan command was pointed at: everything, or part of it."""
-    scopes = []
-    for call in calls:
-        if call.name != "Bash":
-            continue
-        for words in segments(call.input.get("command", "")):
-            if not is_scan(words):
-                continue
-            words = command_words(words)
-            rest = words[words.index("scan" if "scan" in words else "ci") + 1 :]
-            redirected = {
-                position + 1 for position, word in enumerate(rest) if word in REDIRECTS
-            }
-            rest = [word for index, word in enumerate(rest) if index not in redirected]
-            flags = [word for word in rest if word.startswith(SCOPE_FLAGS)]
-            paths = [
-                word
-                for word in rest
-                if not word.startswith(("-", ">"))
-                and word not in (".", "2", "1")
-                and ("/" in word or word.endswith(".py"))
-                and not word.startswith("/dev/")
-            ]
-            scopes.append(" ".join([*flags, *paths]) or "whole project")
-    return scopes
+    return [
+        scan_scope(words)
+        for call in calls
+        if call.name == "Bash"
+        for words in segments(call.input.get("command", ""))
+        if is_scan(words)
+    ]
 
 
 def showed_seed(calls: list[Call], scans: list, seeded: Counter) -> bool:

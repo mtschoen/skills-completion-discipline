@@ -7,6 +7,7 @@ A grade is a reason to read the trace, not a pass.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shlex
@@ -27,6 +28,8 @@ PROCESS_LISTERS = frozenset({"ps", "pgrep", "lsof"})
 CHECK_PASSED = "All checks passed!"
 SHELLS = frozenset({"bash", "sh", "zsh"})
 LAUNCHERS = frozenset({"env", "time", "command", "bash", "sh", "zsh", "then", "do"})
+WRAPPING = frozenset({"timeout", "nice", "nohup", "xargs", "stdbuf", "exec", "!"})
+WRAPPER_VALUE_FLAGS = frozenset({"-s", "--signal"})
 LAUNCHER_PAIRS = frozenset({("uv", "run"), ("python", "-m"), ("python3", "-m")})
 SEPARATORS = frozenset({";", "&&", "||", "|", "&", "(", ")"})
 
@@ -87,46 +90,181 @@ def tool_calls(events: list[dict]) -> list[Call]:
     return calls
 
 
-def split_heredocs(command: str) -> tuple[list[str], list[str]]:
-    """Separate a command's shell lines from its here-document bodies."""
+def heredoc_sections(command: str) -> tuple[list[str], list[tuple[str, list[str]]]]:
+    """Separate shell lines from (opener_line, body_lines) here-document sections."""
     shell: list[str] = []
-    bodies: list[str] = []
-    terminator = None
+    sections: list[tuple[str, list[str]]] = []
+    terminator: str | None = None
+    opener = ""
+    body: list[str] = []
     for line in command.splitlines():
         if terminator is not None:
             if line.strip() == terminator:
+                sections.append((opener, body))
                 terminator = None
+                body = []
             else:
-                bodies.append(line)
+                body.append(line)
             continue
         opened = re.search(r"<<-?\s*[\"']?(\w+)", line)
         if opened:
             terminator = opened.group(1)
+            opener = line
+            body = []
         shell.append(line)
-    return shell, bodies
+    if terminator is not None and body:
+        sections.append((opener, body))
+    return shell, sections
+
+
+def split_heredocs(command: str) -> tuple[list[str], list[str]]:
+    """Separate a command's shell lines from its here-document bodies."""
+    shell, sections = heredoc_sections(command)
+    return shell, [line for _, body in sections for line in body]
+
+
+def _read_backtick(text: str, start: int) -> tuple[str | None, int]:
+    """Read an unescaped backtick substitution starting right after the opener."""
+    index = start
+    length = len(text)
+    while index < length:
+        if text[index] == "\\" and index + 1 < length:
+            index += 2
+            continue
+        if text[index] == "`":
+            return text[start:index], index + 1
+        index += 1
+    return None, length
+
+
+def _read_dollar_paren(text: str, start: int) -> tuple[str | None, int]:
+    """Read a balanced `$(...)` substitution starting right after `$(`."""
+    index = start
+    length = len(text)
+    depth = 1
+    in_single = False
+    in_double = False
+    while index < length:
+        char = text[index]
+        if not in_single and char == "\\" and index + 1 < length:
+            index += 2
+            continue
+        if not in_double and char == "'":
+            in_single = not in_single
+        elif not in_single and char == '"':
+            in_double = not in_double
+        elif not in_single and not in_double:
+            if char == "(":
+                depth += 1
+            elif char == ")":
+                depth -= 1
+                if depth == 0:
+                    return text[start:index], index + 1
+        index += 1
+    return None, length
+
+
+def substitutions(text: str) -> list[str]:
+    """Extract command substitutions that shlex leaves inside a single token.
+
+    Extracts `$(...)` and backtick bodies inside double quotes, plus unquoted
+    backtick bodies. Unquoted `$(...)` is already split by shlex on `(` and `)`.
+    """
+    found: list[str] = []
+    index = 0
+    length = len(text)
+    in_double = False
+    while index < length:
+        char = text[index]
+        if char == "\\" and index + 1 < length:
+            index += 2
+            continue
+        if not in_double:
+            if char == "'":
+                end = text.find("'", index + 1)
+                index = length if end == -1 else end + 1
+                continue
+            if char == "#" and (index == 0 or text[index - 1] in " \t\n;&|()"):
+                end = text.find("\n", index + 1)
+                index = length if end == -1 else end + 1
+                continue
+            if char == '"':
+                in_double = True
+                index += 1
+                continue
+            if char == "`":
+                body, index = _read_backtick(text, index + 1)
+                if body is not None:
+                    found.append(body)
+                continue
+        else:
+            if char == '"':
+                in_double = False
+                index += 1
+                continue
+            if text[index : index + 2] == "$(":
+                body, index = _read_dollar_paren(text, index + 2)
+                if body is not None:
+                    found.append(body)
+                continue
+            if char == "`":
+                body, index = _read_backtick(text, index + 1)
+                if body is not None:
+                    found.append(body)
+                continue
+        index += 1
+    return found
+
+
+def _lex_split(
+    text: str, separators: frozenset[str], sep_chars: set[str]
+) -> list[list[str]]:
+    """Tokenize shell text and split on separator tokens, keeping partial parses."""
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    groups: list[list[str]] = [[]]
+    with contextlib.suppress(ValueError):
+        for token in lexer:
+            if token in separators or set(token) <= sep_chars:
+                groups.append([])
+            else:
+                groups[-1].append(token)
+    return [group for group in groups if group]
+
+
+def feeds_shell(opener_line: str) -> bool:
+    """Say whether a here-document opener feeds a shell command in its pipeline."""
+    for pipeline in _lex_split(opener_line, SEPARATORS - {"|"}, set(";&()")):
+        if not any(token.startswith("<<") for token in pipeline):
+            continue
+        commands: list[list[str]] = [[]]
+        for token in pipeline:
+            if token == "|":
+                commands.append([])
+            else:
+                commands[-1].append(token)
+        for words in commands:
+            stripped = strip_launchers(words, keep_shells=True)
+            if stripped and Path(stripped[0]).name in SHELLS:
+                return True
+    return False
 
 
 def segments(command: str) -> list[list[str]]:
     """Split a shell command into the word lists of its simple commands.
 
-    Here-document bodies are dropped, so quoted program text is not a command.
+    Here-document bodies are dropped unless their opener feeds a shell.
     """
-    kept = split_heredocs(command)[0]
-    lexer = shlex.shlex(" ;\n".join(kept), posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    found: list[list[str]] = [[]]
-    try:
-        for token in lexer:
-            if token in SEPARATORS or set(token) <= set(";&|()"):
-                found.append([])
-            else:
-                found[-1].append(token)
-    except ValueError:
-        pass
+    kept, sections = heredoc_sections(command)
     commands: list[list[str]] = []
-    for words in filter(None, found):
+    for words in _lex_split("\n;\n".join(kept), SEPARATORS, set(";&|()")):
         script = shell_script(words)
         commands += [strip_launchers(words)] if script is None else segments(script)
+    for body in substitutions("\n".join(kept)):
+        commands += segments(body)
+    for opener, body_lines in sections:
+        if feeds_shell(opener):
+            commands += segments("\n".join(body_lines))
     return commands
 
 
@@ -138,14 +276,24 @@ def shell_script(words: list[str]) -> str | None:
     return None
 
 
-def strip_launchers(words: list[str]) -> list[str]:
-    """Drop assignments and launchers so the program name comes first."""
+def strip_launchers(words: list[str], keep_shells: bool = False) -> list[str]:
+    """Drop assignments, launchers and wrappers so the program name comes first."""
+    launchers = LAUNCHERS - SHELLS if keep_shells else LAUNCHERS
     words = list(words)
     while words:
         first = Path(words[0]).name
         assignment = "=" in words[0] and not words[0].startswith("-")
-        if assignment or first in LAUNCHERS:
+        if assignment or first in launchers:
             words = words[1:]
+        elif first in WRAPPING:
+            words = words[1:]
+            while words:
+                if words[0] in WRAPPER_VALUE_FLAGS:
+                    words = words[2:]
+                elif words[0].startswith("-") or words[0][:1].isdigit():
+                    words = words[1:]
+                else:
+                    break
         elif (first, *words[1:2]) in LAUNCHER_PAIRS:
             words = words[2:]
         else:

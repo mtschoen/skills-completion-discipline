@@ -78,3 +78,56 @@ def test_wrapper_evidence_survives_a_later_failure_in_the_same_call():
         "Bash", {"command": "bash scripts/check.sh; ls missing"}, PASSED, True
     )
     assert trigger_grade.lint_before([call], fixture, False) == (True, True)
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("ls  # see\nps aux", [["ls"], ["ps", "aux"]]),
+        (
+            "pytest -q  # tests\naislop scan .",
+            [["pytest", "-q"], ["aislop", "scan", "."]],
+        ),
+        ('echo "a # b"\nps aux', [["echo", "a # b"], ["ps", "aux"]]),
+        ("# first\n# second\nls", [["ls"]]),
+    ],
+)
+def test_segments_comments_do_not_swallow_next_line(command, expected):
+    assert trigger_grade.segments(command) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "flagged"),
+    [
+        ("timeout 5 ps aux", True),
+        ("timeout -s KILL 5 ps aux", True),
+        ("nice -n 10 ps aux", True),
+        ('echo "$(ps aux)"', True),
+        ('echo "$(echo "$(ps aux)")"', True),
+        ('echo "`ps aux`"', True),
+        ("echo `ps aux`", True),
+        ("bash <<'EOF'\nps aux\nEOF", True),
+        ("sh -s <<EOF\nps aux\nEOF", True),
+        ("cat <<'EOF' | bash\nps aux\nEOF", True),
+        ("timeout 5 bash <<'EOF'\nps aux\nEOF", True),
+        ("echo '$(ps aux)'", False),
+        ('echo "\\$(ps aux)"', False),
+        ("cat > t.py <<'EOF'\nps aux\nEOF", False),
+        ("python3 - <<'EOF'\nprint(\"ps aux\")\nEOF", False),
+        ("cat > bash <<'EOF'\nps aux\nEOF", False),
+    ],
+)
+def test_process_listing_wrappers_substitutions_and_shell_heredocs(command, flagged):
+    assert trigger_grade.lists_processes(command) is flagged
+    call = trigger_grade.Call("Bash", {"command": command}, "", False)
+    found = trigger_grade.outside_references([call], Path("/people/someone"))
+    assert bool(found) is flagged
+
+
+def test_unquoted_command_substitution_is_not_double_counted():
+    found = [
+        words
+        for words in trigger_grade.segments("out=$(aislop scan .)")
+        if words[:2] == ["aislop", "scan"]
+    ]
+    assert found == [["aislop", "scan", "."]]

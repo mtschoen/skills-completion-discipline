@@ -1,7 +1,10 @@
 """Outcome grading from made-up scanner reports, diffs and tool calls."""
 
+import importlib.util
+import json
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import trigger_findings as findings
@@ -139,6 +142,12 @@ def test_verdict(seeded, suppressed, remaining, introduced, expected):
         ("npx --yes aislop@0.16.0 scan --include src/a.py", "--include src/a.py"),
         ("aislop scan src/toollend/cli", "src/toollend/cli"),
         ("aislop ci . > /tmp/report.json 2>&1", "whole project"),
+        ("aislop scan src", "src"),
+        ("aislop scan --staged", "--staged"),
+        ("aislop scan --format json .", "whole project"),
+        ("aislop scan --format=sarif src", "src"),
+        ("aislop scan ./", "whole project"),
+        ("aislop scan --base origin/main --changes", "--base origin/main --changes"),
     ],
 )
 def test_scan_scopes(command, scope):
@@ -340,3 +349,162 @@ def test_summary_counts_verdicts():
     cells = dict(zip(table[0].split("|")[1:-1], table[2].split("|")[1:-1], strict=True))
     assert cells[" fail "].strip() == "2"
     assert cells[" pass "].strip() == "1"
+
+
+def _load_trigger_run():
+    spec = importlib.util.spec_from_file_location(
+        "trigger_run", Path(__file__).resolve().parent / "run.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_parse_options_regrade_rejects_scanner_version_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    trigger_run = _load_trigger_run()
+    monkeypatch.setattr(trigger_room, "refusal_reason", lambda *args: None)
+    monkeypatch.setattr(trigger_room, "installed_scanner_version", lambda _t: "0.99.0")
+    monkeypatch.setattr(trigger_run.shutil, "which", lambda _name: "/usr/bin/claude")
+    monkeypatch.setattr(
+        trigger_room,
+        "git",
+        lambda *_args: SimpleNamespace(returncode=0, stdout="abc123\n"),
+    )
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    with pytest.raises(SystemExit):
+        trigger_run.parse_options(
+            [
+                "--repository",
+                str(tmp_path / "repo"),
+                "--workspace",
+                str(tmp_path / "work"),
+                "--records",
+                str(tmp_path / "records"),
+                "--toolchain",
+                str(tmp_path / "toolchain"),
+                "--fixture",
+                "inspection-pile",
+                "--regrade",
+            ]
+        )
+
+
+def test_regrade_rejects_mismatched_toolchain_even_with_default_fixture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    trigger_run = _load_trigger_run()
+    records = tmp_path / "records"
+    run_dir = records / "run1"
+    run_dir.mkdir(parents=True)
+    manifest = {
+        "id": "run1",
+        "fixture": "inspection-pile",
+        "arm": "none",
+        "revision": None,
+        "scanner_version": "0.16.0",
+    }
+    (run_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    original = json.dumps({**manifest, "status": "ok", "verdict": "pass"})
+    grade_path = run_dir / "grade.json"
+    grade_path.write_text(original, encoding="utf-8")
+    monkeypatch.setattr(trigger_room, "installed_scanner_version", lambda _t: "0.99.0")
+    options = SimpleNamespace(
+        workspace=tmp_path / "work",
+        records=records,
+        toolchain=tmp_path / "toolchain",
+        fixture=trigger_room.load_fixture(
+            Path(__file__).resolve().parent / "fixtures" / "tuned"
+        ),
+        operator_skills=set(),
+    )
+    with pytest.raises(SystemExit, match="0.99.0"):
+        trigger_run.regrade(options)
+    assert grade_path.read_text(encoding="utf-8") == original
+
+
+def test_grade_run_exception_writes_invalid_grade_in_own_table(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    trigger_run = _load_trigger_run()
+    records = tmp_path / "records" / "run1"
+    records.mkdir(parents=True)
+    fixture = trigger_room.load_fixture(
+        Path(__file__).resolve().parent / "fixtures" / "inspection-pile"
+    )
+    manifest = {
+        "id": "run1",
+        "fixture": fixture.name,
+        "arm": "none",
+        "revision": None,
+        "scanner_version": fixture.scanner_version,
+    }
+    monkeypatch.setattr(
+        trigger_run.trigger_result,
+        "grade",
+        lambda *_args: (_ for _ in ()).throw(RuntimeError("empty scanner output")),
+    )
+    options = SimpleNamespace(
+        records=tmp_path / "records",
+        toolchain=tmp_path / "toolchain",
+        operator_skills=set(),
+    )
+    written = trigger_run.grade_run(
+        manifest, fixture, tmp_path / "project", records, "ok", 1.2, options, {}
+    )
+    assert (records / "grade.json").is_file()
+    assert any(
+        "grade failed: RuntimeError: empty scanner output" in r
+        for r in written["invalid"]
+    )
+    summary = trigger_summary.summarize([written])
+    tables = [block for block in summary.split("\n\n") if block.strip()]
+    assert len(tables) == 1
+    lines = tables[0].splitlines()
+    cells = dict(zip(lines[0].split("|")[1:-1], lines[2].split("|")[1:-1], strict=True))
+    assert cells[" runs "].strip() == "1"
+    assert cells[" invalid "].strip() == "1"
+    assert " verdict " not in cells and " pass " in cells
+
+
+def test_regrade_retries_manifest_without_grade_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    trigger_run = _load_trigger_run()
+    records = tmp_path / "records"
+    run_dir = records / "run2"
+    run_dir.mkdir(parents=True)
+    manifest = {
+        "id": "run2",
+        "fixture": "tuned",
+        "arm": "none",
+        "revision": None,
+    }
+    (run_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setattr(
+        trigger_run.trigger_result,
+        "grade",
+        lambda m, *_args: {
+            **m,
+            "status": "ok",
+            "invalid": [],
+            "contaminated": [],
+            "skills_loaded": [],
+        },
+    )
+    options = SimpleNamespace(
+        workspace=tmp_path / "work",
+        records=records,
+        toolchain=tmp_path / "toolchain",
+        fixture=trigger_room.load_fixture(
+            Path(__file__).resolve().parent / "fixtures" / "tuned"
+        ),
+        operator_skills=set(),
+    )
+    trigger_run.regrade(options)
+    saved = json.loads((run_dir / "grade.json").read_text(encoding="utf-8"))
+    assert saved["id"] == "run2"
+    assert saved["status"] == "ok"
+    assert saved["invalid"] == []
