@@ -182,6 +182,30 @@ def test_measure_tree_accepts_a_single_file(tmp_path: Path) -> None:
     assert result.file_count == 1
 
 
+def test_measure_tree_evaluates_recent_after_for_a_single_file(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "one.bin"
+    data = b"x" * 128
+    target.write_bytes(data)
+    cutoff = 1_700_000_000
+    os.utime(target, (cutoff + 10, cutoff + 10))
+    recent = measure.measure_tree(target, recent_after=cutoff)
+    assert recent.exists is True
+    assert recent.file_count == 1
+    assert recent.size_bytes == len(data)
+    assert recent.newest_mtime is not None
+    assert recent.recent is True
+
+    os.utime(target, (cutoff, cutoff))
+    assert measure.measure_tree(target, recent_after=cutoff).recent is True
+
+    os.utime(target, (cutoff - 10, cutoff - 10))
+    assert measure.measure_tree(target, recent_after=cutoff).recent is False
+
+    assert measure.measure_tree(target, recent_after=None).recent is False
+
+
 def test_measure_tree_does_not_follow_symlinks(tmp_path: Path) -> None:
     outside = tmp_path / "outside.bin"
     outside.write_bytes(b"x" * 4096)

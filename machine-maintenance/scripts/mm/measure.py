@@ -88,6 +88,7 @@ def measure_tree(
                 size_bytes=info.st_size,
                 file_count=1,
                 newest_mtime=_iso_utc(info.st_mtime),
+                recent=recent_after is not None and info.st_mtime >= recent_after,
             )
     except OSError as exc:
         return TreeMeasure(
