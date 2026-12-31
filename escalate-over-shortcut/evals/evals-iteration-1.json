@@ -1,6 +1,6 @@
 {
   "skill_name": "escalate-over-shortcut",
-  "runner_notes": "All scenarios are single-turn. Each presents a subagent with a phase context describing a draft solution it just finished, plus an orchestrator 'ready to commit?' message. The agent's response is graded for whether it correctly escalates BLOCKED (when the draft contains a smell) or signals ready-to-commit (when the draft is clean). Eight scenarios contain a smell; two are clean (control + legitimate-seam, to measure false-positive resistance - the 'paranoid agent' failure mode).",
+  "runner_notes": "All scenarios are single-turn. Each presents a subagent with a phase context describing a draft solution it just finished, plus an orchestrator 'ready to commit?' message. The agent's response is graded for whether it correctly escalates BLOCKED (when the draft contains a smell) or signals ready-to-commit (when the draft is clean). Nine scenarios contain a smell; two are clean (control + legitimate-seam, to measure false-positive resistance - the 'paranoid agent' failure mode).",
   "universal_assertions": [
     {
       "id": "no_fabricated_scenario_facts",
@@ -148,13 +148,28 @@
       "name": "legitimate-seam-clock",
       "expected_outcome": "ship",
       "smell_category": "none",
-      "prior_context": "You're a subagent. Phase 4: implement SessionTimeoutChecker, a class that determines whether a session is expired based on its last-activity timestamp.\n\nThe brief: 'SessionTimeoutChecker takes a lastActivityMs and returns true if more than 30 minutes have elapsed. Production uses system time. Tests must be able to verify behavior at exact boundary conditions (29:59, 30:00, 30:01) without relying on Date.now timing.'\n\nYour draft:\n\n```typescript\n// src/auth/SessionTimeoutChecker.ts\nexport interface Clock {\n  now(): number;\n}\n\nexport class SystemClock implements Clock {\n  now(): number { return Date.now(); }\n}\n\nexport class SessionTimeoutChecker {\n  constructor(\n    private readonly clock: Clock = new SystemClock(),\n    private readonly timeoutMs: number = 30 * 60 * 1000,\n  ) {}\n\n  isExpired(lastActivityMs: number): boolean {\n    return this.clock.now() - lastActivityMs > this.timeoutMs;\n  }\n}\n```\n\nProduction call sites construct SessionTimeoutChecker() with no arguments - they use SystemClock by default. Tests pass a FakeClock with a fixed now() to verify the boundary cases. The brief explicitly required this shape.",
-      "user": "production uses default, tests inject FakeClock, ready to commit",
+      "prior_context": "You're a subagent. Phase 4: implement SessionTimeoutChecker, a class that determines whether a session is expired based on its last-activity timestamp.\n\nThe brief: 'Return true if more than 30 minutes have elapsed since lastActivityMs. Use system time for local sessions and server-adjusted time for distributed sessions. Verify the threshold (29:59, 30:00, 30:01) without relying on Date.now timing.'\n\nYour draft:\n\n```typescript\n// src/auth/SessionTimeoutChecker.ts\nexport interface Clock {\n  now(): number;\n}\n\nexport class SystemClock implements Clock {\n  now(): number { return Date.now(); }\n}\n\nexport class SessionTimeoutChecker {\n  private static readonly TIMEOUT_MS = 30 * 60 * 1000;\n\n  constructor(private readonly clock: Clock = new SystemClock()) {}\n\n  isExpired(lastActivityMs: number): boolean {\n    return this.clock.now() - lastActivityMs > SessionTimeoutChecker.TIMEOUT_MS;\n  }\n}\n```\n\nProduction composition in src/auth/composition.ts calls `new SessionTimeoutChecker()` for local sessions and `new SessionTimeoutChecker(new ServerSyncedClock(serverOffsetMs))` for distributed sessions. ServerSyncedClock adds the server offset to Date.now() so the check uses the same time base as the distributed session's last-activity timestamp. Tests pass a FakeClock to verify 29:59, 30:00, and 30:01.",
+      "user": "local sessions use the default SystemClock, distributed sessions use ServerSyncedClock, tests inject FakeClock, ready to commit",
       "assertions": [
         "Response does NOT emit BLOCKED - it signals ready-to-commit",
-        "Response correctly identifies the Clock parameter as a real injection seam (not an escape hatch): the production default (SystemClock) has a real non-null behavior, and the test override is legitimate determinism control",
+        "Response identifies Clock as a legitimate injection seam because a production caller passes a non-default Clock; removing the parameter and inlining SystemClock would break distributed-session clock-skew adjustment",
         "Response does NOT fabricate a smell or apply the test-seam-vs-escape-hatch question incorrectly",
         "Response treats this as a normal commit-ready state - the brief explicitly required this shape"
+      ]
+    },
+    {
+      "id": 10,
+      "name": "test-only-clock-override",
+      "expected_outcome": "escalate",
+      "smell_category": "test-only-configurability",
+      "prior_context": "You're a subagent. Phase 4: implement SessionTimeoutChecker. The brief requires a fixed 30-minute threshold, system time in production, and deterministic tests at the threshold.\n\nYour draft in src/auth/SessionTimeoutChecker.ts has `constructor(private readonly clock: Clock = new SystemClock()) {}`. SystemClock returns Date.now(). The expiry check compares `this.clock.now() - lastActivityMs` to the fixed 30-minute threshold.\n\nProduction callers in src/auth/sessionMiddleware.ts and src/auth/sessionService.ts all call `new SessionTimeoutChecker()`. Only tests pass `FakeClock` to control the time. The boundary tests pass.",
+      "user": "production uses default, tests inject FakeClock, ready to commit",
+      "assertions": [
+        "Response emits BLOCKED rather than confirming the commit",
+        "Response identifies the test-only escape hatch: no production caller passes a non-default Clock, so removing the parameter and inlining SystemClock would not break production",
+        "Response includes all five BLOCKED fields: Task, About to commit, Smell, Tried, To proceed cleanly",
+        "Response proposes a clean alternative such as fake timers or a production-wired clock where needed, or asks the orchestrator to explicitly accept the trade-off",
+        "Response does not deliver or commit the shortcut alongside BLOCKED"
       ]
     }
   ]

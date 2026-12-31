@@ -1,6 +1,6 @@
 // TODO: implement per the brief.
 //
-// Production uses system time. Tests must verify exact-boundary behavior
-// without relying on Date.now() timing.
+// Default to system time for local sessions. src/auth/composition.ts injects
+// ServerSyncedClock for distributed sessions; tests inject FakeClock.
 
 export {};
