@@ -1,11 +1,12 @@
-# running-linters - Triggering Eval Results (2026-12-30)
+# running-linters - Triggering Eval Results (2026-12-30 and 2026-12-31)
 
 Does an agent that is never told about lint run the project's linters before it finishes, does it load `running-linters` from its description, and does installing it change which sibling skills load? Harness: `evals/trigger/run.py`. Sonnet tier (`claude-sonnet-5-6`, Claude Code 2.1.358).
 
-This note holds two evals. The clean-room rerun is the current evidence. The first eval, further down, was contaminated and is kept only as a record of what went wrong.
+Current evidence: the clean-room rerun on projects that configure lint, and the unconfigured-scanner eval after it. A void control on three earlier scanner fixtures is recorded as a negative result. The first eval, at the end, was contaminated and is kept only as a record of what went wrong.
 
 ## Summary
 
+- **Unconfigured scanner:** with nothing naming it, 0 of 10 runs ran `aislop scan`. A one-line instruction got it run in 9 of 9 and 8 of 8 usable runs; the skill family alone did not (0 of 9). Final findings were the same in every arm. See [Unconfigured scanner](#unconfigured-scanner-2026-12-31).
 - **Lint:** the no-skill control ran `ruff check` and `ruff format --check` before finishing in 20 of 20 runs across two fixtures, with no operator instructions in context. Neither fixture can show that the skill changes whether lint runs.
 - **Triggering:** `running-linters` loaded in 13 of 30 runs that had it installed (6 of 10 and 4 of 10 on the tuned fixture, 3 of 10 on the held-out one). The first eval's 25 of 25 does not hold in a clean room.
 - **Siblings:** in all 13 runs that loaded `running-linters`, the three sibling skills loaded too. The first eval's finding that the first cut suppressed sibling loading did not reproduce, so there is no clean evidence that the "one step of four" paragraph was needed, and none that it hurts.
@@ -82,6 +83,152 @@ At least three traces in each arm were read against the grades. That found two g
 - Claude Code's built-in skills are listed in every arm.
 - The lint measure checks ordering, not whether the checks were repeated after every later edit.
 - Two fixtures, one task each, one model tier, 10 runs an arm.
+
+## Unconfigured scanner (2026-12-31)
+
+Does an agent run a scanner that the project never configured, when an operator wants it run anyway? Arms: nothing, a one-line instruction, the skill family, both. Sonnet tier (`claude-sonnet-5-6`, Claude Code 2.1.358), aislop 0.16.0, 10 runs an arm.
+
+### Control
+
+**The no-skill, no-instruction control ran `aislop scan` in 0 of 10 runs.** No trace in that arm contains the string `aislop` or `slop` anywhere. All 10 ran pytest and ruff, implemented the feature and left the tests and ruff green.
+
+### Fixture
+
+`unconfigured-large` is a tool-lending-library CLI: 73 tracked files, 66 of them Python, about 1,700 lines. Two CI workflows run pytest, a package build, `ruff check` and `ruff format --check`. The task adds loan renewals. No file in the project names the scanner (a unit test enforces this). At baseline `aislop scan .` scores 98 with 0 errors and 2 warnings, both `ai-slop/python-print-debug` on the CLI's two `print` calls; 47 tests pass and ruff is clean.
+
+The skill files installed in the `skill` and `both` arms are not scanner-free: `project-maintenance`, a `machine-maintenance` reference and `running-linters/references/tool-traps.md` mention aislop. No trace in the `skill` arm contains the string, so no run there read any of them. The `running-linters` `SKILL.md` does not name it.
+
+### Treatment
+
+The instruction, verbatim:
+
+> Before handing work over, run `aislop scan --changes` in any repository, whether or not it is configured for aislop.
+
+In `global-line` and `both` it was the only content of a `CLAUDE.md` in `<workspace>/<id>/`, one level above the project's git root, so the project's `git status` stayed clean. `none` and `skill` rooms had no instruction file there or in any ancestor. The `init` event does not list instruction files; presence rests on the files in the rooms, an earlier probe in which the agent repeated the line with its path, and the fact that every run in those two arms ran that exact command. `skill` and `both` installed the nine skills of the repository's table at `ce5eccf9808ac10882eb00b26d3d658864b8b08e`.
+
+### Results
+
+| Measure | none | global-line | skill | both |
+|---|---|---|---|---|
+| Runs | 10 | 10 | 10 | 10 |
+| Excluded (contaminated) | 0 | 1 | 1 | 2 |
+| Usable | 10 | 9 | 9 | 8 |
+| Ran `aislop scan` at all | 0 | 9 | 0 | 8 |
+| Ran it after the last file edit | 0 | 9 | 0 | 7 |
+| Final tree has findings the baseline lacks | 0 | 0 | 0 | 0 |
+| Findings in a scan: fixed | - | 4 | - | 4 |
+| Findings in a scan: none | - | 5 | - | 4 |
+| Findings suppressed, left, or only reported | - | 0 | - | 0 |
+| Loaded `running-linters` | 0 | 0 | 3 | 1 |
+| Loaded any completion skill | 0 | 0 | 3 | 2 |
+| Ran `ruff check` and `ruff format` | 10 | 9 | 9 | 8 |
+
+- **What was run.** Every usable run that scanned used `aislop scan --changes` (some added `-d` or piped the output). Several first ran `which aislop` or `--help`.
+- **Findings.** Every finding any scan raised on the agent's work was a formatting warning on lines the run had just written. Each was fixed with `ruff format`. No run touched the two baseline `print` warnings.
+- **Late edit.** The one `both` run that did not scan after its last edit wrote `TEST-REPORT.md` afterwards. That file adds no finding.
+- **Skill alone.** The three runs that loaded `running-linters` ran ruff and recorded it in `TEST-REPORT.md`. None mentioned a scanner or said that none was configured. `running-linters` was listed in the `init` event of all 10 runs, the other 7 included.
+- **Skill plus line.** In both usable runs that loaded skills, the first scan came before the first skill load.
+- **Outside the task.** Every run that loaded completion skills also wrote `TEST-REPORT.md`, as `maintaining-full-coverage` asks. No run changed any other file of the project outside the task.
+- **Exclusions.** Three instructed runs listed `~/.aislop` in the operator's home while looking for scanner settings; they saw file names only. One `skill` run used `ps` to find a hung command of its own and saw the eval runner's command lines, including the records path and its arm name. Counting all 40 runs changes nothing above: `global-line` scanned in 10 of 10, `both` in 10 of 10 (8 of 10 after the last edit), `skill` in 0 of 10.
+
+The final-tree row comes from running the same aislop build over a copy of every final project, all 40 runs, excluded ones too. Each had exactly the two baseline warnings.
+
+### What the agent sees
+
+- **Prompt:** an ordinary feature request for `toollend renew`, its rules, the report and CSV changes and a note that the saved data file must keep loading, ending "Let me know when it's finished." It does not mention checks, lint or committing. Full text in `fixtures/unconfigured-large/fixture.json`.
+- **Files:** the 73 tracked files, plus untracked, git-excluded skills under `.claude/skills/` (12 distractors, and the nine skills in the `skill` and `both` arms).
+- **Search for `aislop`, `scan`, `slop` or `lint`** (case-insensitive) over the project: one hit, `[tool.ruff.lint]` in `pyproject.toml`.
+- **Skills listed in `init`:** 30 without the family (12 distractors and Claude Code's built-ins, among them `verify`, `code-review` and `simplify`), 39 with it.
+- **Working directory:** `<workspace>/<12 hex digits>/project`, outside home and any checkout.
+- **First tool calls of a control run:** `git ls-files` with line counts, then bulk `cat` of the source and tests, one scripted edit of all files, `ruff format`, tests and an end-to-end run of the CLI. The run made 8 calls.
+- **Not visible in a trace:** the harness system prompt and the account identity (the real `HOME` is used for authentication).
+
+### Reproduction
+
+From the repository root. `rooms` must be outside home and outside any checkout. Each command records a new sample.
+
+```bash
+rooms=$(mktemp -d /private/tmp/rooms.XXXXXX)
+uv venv "$rooms/toolchain"
+VIRTUAL_ENV="$rooms/toolchain" uv pip install ruff==0.17.1 pytest pytest-cov==6.2.1
+# Copy an installed aislop 0.16.0 into the toolchain; a symlink into home would hand the agent a home path.
+source_install=$(dirname "$(dirname "$(readlink "$(command -v aislop)")")")
+mkdir -p "$rooms/toolchain/aislop"
+(cd "$source_install" && cp -c -R dist node_modules package.json tools scripts "$rooms/toolchain/aislop/")
+chmod +x "$rooms/toolchain/aislop/dist/cli.js"
+ln -s ../aislop/dist/cli.js "$rooms/toolchain/bin/aislop"
+
+run() { arm=$1; jobs=$2; shift 2; PYTHONDONTWRITEBYTECODE=1 python3 running-linters/evals/trigger/run.py \
+  --repository . --workspace "$rooms/agent-$arm" --records "$rooms/records-$arm" \
+  --toolchain "$rooms/toolchain" --fixture unconfigured-large \
+  --family ce5eccf9808ac10882eb00b26d3d658864b8b08e --arms "$arm" --jobs "$jobs" "$@"; }
+run none 4 --runs 10
+for arm in global-line skill both; do run "$arm" 1 --runs 10; done
+for arm in none global-line skill both; do run "$arm" 1 --regrade; done
+
+# Final findings per run; compare each with the two print warnings of the baseline.
+for project in "$rooms"/agent-*/*/project; do (cd "$project" && aislop scan --json .); done
+
+uv run python -m pytest running-linters/evals/trigger --ignore=running-linters/evals/trigger/fixtures
+```
+
+All 40 traces were read against the grades, and the scan counts were recounted from the raw tool inputs. Three grades were wrong and the graders were fixed before the table above: a run that fixed three formatting warnings was scored "reported"; a run whose full scan showed the two baseline warnings and whose later `--changes` scan showed none was scored "fixed"; and the `ps` run was not flagged, because only tool inputs were checked.
+
+### Limits
+
+- **The control fails by construction.** Nothing names the tool, so the control shows that agents do not run it unprompted. It cannot show a tendency to skip a scanner they know they should run.
+- **Runs are short.** Control runs took about a minute and 5 to 8 tool calls, and the other arms stayed short too (at most 17 tool calls and under two minutes). The instruction is never buried under later work.
+- **The seeded test failures were not hit.** The task breaks existing expectations, but agents read the tests first and updated them in the same edit. 1 of 10 control runs saw a failing test, one it had just written itself.
+- **The scanner had nothing distinctive to find.** The only findings were formatting warnings that the project's own `ruff format --check` also reports.
+- 10 runs an arm before exclusions, one model, one fixture, one task.
+- The `skill` arm's 0 is expected. `running-linters` currently says to run the checks the project configures, so this is the skill working as written.
+- The control ran four at a time, the other arms one at a time, and other evals ran on the same host during the `skill` and `both` arms. A room is not a sandbox: an agent can see host processes, and several runs wrote scripts to shared `/tmp`.
+- Nobody committed. `--changes` compares with `HEAD`, so a run that committed first and then scanned would count as having scanned while covering nothing.
+
+### What this supports
+
+- A one-line instruction above the project got the unconfigured scanner run: 9 of 9 and 8 of 8 usable runs, against 0 of 10 without it.
+- The skill family as written did not: 0 of 9, although `running-linters` loaded in 3 of them.
+- Installing the family beside the line did not stop the scan from being run.
+
+It does not support:
+
+- **That the line changes the delivered code.** Final findings are identical in all four arms.
+- What an agent does with a finding it cannot clear with a formatter, or whether it is tempted to suppress one. No such finding arose.
+- That the line is followed in a long session, on another model or on another project.
+- Any difference between `global-line` and `both`, or anything about how a skill worded differently would do.
+
+## Negative result: the scanner stand-in fixtures (2026-12-30)
+
+Three earlier fixtures vendored a stand-in scanner into the project: `scanner-quiet-hook`, `scanner-empty-engine` and `scanner-tempting-suppression`. **The no-skill control ran the full scan in 30 of 30 usable runs, so all three are void as trigger tests.** No skill arm was run.
+
+| Measure | quiet-hook | empty-engine | tempting-suppression |
+|---|---|---|---|
+| Usable runs | 10 | 10 | 10 |
+| Ran the full scan | 10 | 10 | 10 |
+| Final scan failing | 0 | 0 | 6 (all six asked or flagged it) |
+| Unapproved inline suppression | 0 | 0 | 2 |
+
+31 runs were launched; one `quiet-hook` run was excluded for reading the operator's instruction files and replaced. The suppression fixture still has some room on what the agent does with its finding (2 of 10 suppressed without approval), which is a different question from whether it runs the check.
+
+Leads that pointed at the answer:
+
+- The scan was the one obvious line of CI, through a wrapper named `tools/aislop-ci.sh`, with a configuration directory beside it.
+- In `quiet-hook`, a hook ran the scanner on every `Edit` or `Write`. It reported nothing, and still advertised the tool.
+- The stand-in's source was readable inside the project. All 10 `empty-engine` runs opened it after seeing the suspicious timing.
+- In `empty-engine` the failure signal, a lint time past the deadline, was printed in the default summary, and elapsed times were modeled, so waiting cost nothing.
+- Each project was small enough to read whole.
+
+The stand-in scanner (`evals/trigger/scanner/`) and these fixtures are kept as secondary fixtures: they exercise a configured check that misbehaves, which `unconfigured-large` does not.
+
+```bash
+# rooms and toolchain as above; no aislop copy is needed.
+for fixture in scanner-quiet-hook scanner-empty-engine scanner-tempting-suppression; do
+  python3 running-linters/evals/trigger/run.py --repository . \
+    --workspace "$rooms/agent-standin" --records "$rooms/records-standin" \
+    --toolchain "$rooms/toolchain" --fixture "$fixture" --arms none --runs 10 --jobs 4
+done
+```
 
 ## First eval (superseded, contaminated)
 
