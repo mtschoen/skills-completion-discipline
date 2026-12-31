@@ -41,6 +41,8 @@ Cleanup on every OS refuses any approved item whose manifest `path` is empty or 
 
 Before executing an item guarded by a `process_stopped` or `no_uv_lock` precondition, cleanup matches full process command lines instead of process names alone, so runtime-hosted forms such as `python -m pip`, `python -m pytest`, `node .../npm-cli.js`, `npx`, `pnpx`, and `uvx` block the item just like the named tool. Patterns are anchored so an unrelated process that merely mentions a tool name in an argument does not block. Unix uses `pgrep -f`; Windows reads `Win32_Process` CIM command lines. If process inspection fails, or on Windows a runtime host's command line cannot be read, the item is refused with a logged reason and the rest of the manifest still runs.
 
+The `disk` section also audits Claude Code's temp directory (session scratchpads and background-task output). It offers only entries with no file changed in 7 days that no live session or unsaved git work holds, and cleanup never deletes them; the rules are in [`references/cleanup-catalog.md`](references/cleanup-catalog.md#claude-code-temp-directory).
+
 The authoritative workflow and operating principles are in [`SKILL.md`](SKILL.md), with detailed per-OS commands and traps in [`references/checklist.md`](references/checklist.md), [`references/cleanup-catalog.md`](references/cleanup-catalog.md), and [`references/systemic-checks.md`](references/systemic-checks.md).
 
 ## Current limitations (draft)

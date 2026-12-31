@@ -44,6 +44,7 @@ Group `needs-elevation` commands into one copy-pasteable block for the owner's a
 ## Common mistakes
 
 - **Unbounded scans** - always bound `-MaxDepth` / `--max-depth`; piping `find /` to `head` never stops on zero matches.
+- **Deleting the whole Claude temp directory** (`%TEMP%\claude`, `claude-<uid>`) - live sessions and unpushed scratch checkouts are in it. Delete only the entries the audit lists as stale; see `references/cleanup-catalog.md`, "Claude Code temp directory".
 - **Deleting caches hard-linked into live venvs** - never run `uv cache clean` or delete `~/.cache/uv`; use `uv cache prune` only.
 - **Killing a cooling or peripheral daemon** - never kill fan, pump, RGB, or display helpers without asking.
 - **Editing a config a runtime guard will revert** - wait for active lanes to drain before updating guarded configs.

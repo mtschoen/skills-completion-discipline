@@ -24,7 +24,7 @@ from ..findings import Finding, format_bytes
 from ..measure import TreeMeasure, measure_tree
 from ..osprobes import posix
 from ..proc import ProcResult, run_bounded
-from . import SectionResult
+from . import SectionResult, claude_temp
 from .cache_specs import (
     BROWSER_CACHE_THRESHOLD,
     BROWSER_PROCEDURE,
@@ -496,7 +496,15 @@ def run(
         )
         findings += macos_findings
         blocked += macos_blocked
-    raw = {"os": environment.os_name, "max_depth": int(max_depth)}
+    temp = claude_temp.probe(environment, runner=runner, directory_exists=exists)
+    findings += temp.findings
+    clean += temp.clean
+    blocked += temp.blocked
+    raw = {
+        "os": environment.os_name,
+        "max_depth": int(max_depth),
+        "claude_temp": temp.raw,
+    }
     return SectionResult(
         findings=tuple(findings), clean=tuple(clean), blocked=tuple(blocked), raw=raw
     )

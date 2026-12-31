@@ -7,6 +7,11 @@ is then a floor, which is still usable for a threshold comparison. A walk that
 raises reports ``error`` and is not usable, so the caller publishes a blocked
 entry instead of a size claim (design spec sections 1 and 3).
 
+A caller that only needs to know whether anything changed lately passes
+``recent_after``; the walk stops at the first such file and reports ``recent``,
+so its totals are partial. ``marker_names`` collects the paths of entries with
+those exact names, such as ``.git``.
+
 Symlinks are skipped rather than followed, which mirrors the Windows probe's
 reparse-point exclusion and keeps a link out of a cache from pulling a whole
 home directory into the total.
@@ -37,6 +42,8 @@ class TreeMeasure:
     newest_mtime: str | None = None
     truncated: bool = False
     error: str = ""
+    recent: bool = False
+    markers: tuple[str, ...] = ()
 
     @property
     def usable(self) -> bool:
@@ -64,6 +71,8 @@ def measure_tree(
     max_files: int = DEFAULT_MAX_FILES,
     check_interval: int = DEFAULT_CHECK_INTERVAL,
     clock: Callable[[], float] = time.monotonic,
+    recent_after: float | None = None,
+    marker_names: frozenset[str] = frozenset(),
 ) -> TreeMeasure:
     """Size one file or directory tree without spawning anything."""
     path_text = os.fspath(target) if target else ""
@@ -94,10 +103,12 @@ def measure_tree(
     newest = 0.0
     truncated = False
     error = ""
+    recent = False
+    markers: list[str] = []
     started = clock()
     interval = max(1, int(check_interval))
     pending = [path_text]
-    while pending and not truncated and not error:
+    while pending and not (truncated or error or recent):
         current = pending.pop()
         try:
             with os.scandir(current) as iterator:
@@ -106,6 +117,8 @@ def measure_tree(
             error = f"could not inspect {current}: {exc}"
             break
         for entry in entries:
+            if entry.name in marker_names:
+                markers.append(entry.path)
             try:
                 if entry.is_symlink():
                     continue
@@ -125,6 +138,9 @@ def measure_tree(
             count += 1
             if info.st_mtime > newest:
                 newest = info.st_mtime
+            if recent_after is not None and info.st_mtime >= recent_after:
+                recent = True
+                break
             if count % interval == 0 and (
                 count >= max_files or clock() - started >= timeout_seconds
             ):
@@ -138,4 +154,6 @@ def measure_tree(
         newest_mtime=_iso_utc(newest) if count else None,
         truncated=truncated,
         error=error,
+        recent=recent,
+        markers=tuple(sorted(markers)),
     )

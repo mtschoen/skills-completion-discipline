@@ -19,7 +19,7 @@ from ..osprobes.win import (
     WindowsProbes,
 )
 from ..proc import ProcResult, run_bounded
-from . import SectionResult
+from . import SectionResult, claude_temp
 from .cache_specs import (
     CACHE_SPECS,
     MEGABYTE,
@@ -151,7 +151,6 @@ def _temp(environment, measure, exists, list_dir):
             pytest_count += 1
         elif child.is_dir() and name in (
             "opencode",
-            "claude",
             "uv",
             "pip",
             "npm",
@@ -538,7 +537,19 @@ def run(
                     )
                 else:
                     blocked.append(f"could not measure {child.path}: {measured.error}")
+    temp = claude_temp.probe(
+        environment,
+        runner=runner,
+        directory_exists=directory_exists,
+        processes=lambda: [
+            str(row.get("CommandLine") or "") for row in native.query("processes")
+        ],
+    )
+    findings += temp.findings
+    clean += temp.clean
+    blocked += temp.blocked
     raw = {
+        "claude_temp": temp.raw,
         "caches": caches,
         "temp_children": temp_children,
         "vhdx_files": vhdx_files,

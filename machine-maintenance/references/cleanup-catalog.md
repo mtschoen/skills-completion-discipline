@@ -46,10 +46,23 @@ Every known reclaim or remediation item, its OS path or command, classification 
 | Kind | OS | Path / Command | Classification | Precondition | Trap / Notes |
 | --- | --- | --- | --- | --- | --- |
 | `temp_pytest_dirs` | All | Delete `pytest-of-*` under `$env:LOCALAPPDATA\Temp` or `/tmp` older than 24h | `needs-judgment` | `process_stopped:pytest` | Never delete temp directories while a pytest run is active; the guard matches full command lines, so `python -m pytest` blocks deletion. |
+| `temp_claude_stale` | All | Claude Code temp directory (see [below](#claude-code-temp-directory)): delete only the directories listed in `claude_temp.stale_entries` of `raw/disk.json` | `needs-judgment` | `none` | **TRAP:** Never delete the whole directory; live sessions keep scratchpads and task output there. |
+| `temp_claude_review` | All | Inspect each directory in `claude_temp.review_entries` of `raw/disk.json` | `needs-judgment` | `none` | **TRAP:** Holds unsaved git work or a registered worktree. Never raw-delete; push or discard the work, and remove worktrees with `git worktree remove`. |
 | `temp_opencode_diag` | All | Delete stale diagnostic DB copies under `$env:LOCALAPPDATA\Temp\opencode\*.db*` | `needs-judgment` | `none` | Verify the file is a diagnostic copy in `Temp`, not the live state DB in `$HOME/.local/share` or `$HOME/.agent-walker`. Size alone does not prove the contents are spent. |
 | `plugin_cache_stale` | All | Delete superseded version dirs and `temp_git_*` under `$HOME/.claude/plugins/cache` | `needs-judgment` | `none` | Compare against `$HOME/.claude/plugins/installed_plugins.json` and keep every currently registered version path. The Windows audit runs that comparison and reports blocked instead of emitting a finding when the registry cannot be read, parsed, or matched, or when the cache cannot be enumerated. |
 | `harness_pr_crew_backups` | All | Keep newest 4 `$HOME/.pr-crew/backups/*.db` files; delete older `.db` and `.db.sha256` pairs | `safe-mechanical` | `none` | Always retain at least the 4 most recent rolling backups. |
 | `harness_stale_browser_profile` | All | Delete obsolete `$HOME/.gemini/antigravity-browser-profile` or backup dirs when unused | `needs-judgment` | `none` | Confirm with the owner that no saved browser session state inside the profile is needed. |
+
+### Claude Code temp directory
+
+The `disk` section audits `%TEMP%\claude` on Windows, `/private/tmp/claude-<uid>` on macOS and `${TMPDIR:-/tmp}/claude-<uid>` on Linux, plus `claude` or `claude-<uid>` under `CLAUDE_CODE_TMPDIR` when that is set ([Claude Code docs](https://code.claude.com/docs/en/claude-directory)). An entry is a session directory two levels down, such as `s/<id>` (scratchpad) or `<project>/<session>` (scratchpad and `tasks` output).
+
+- **Stale:** no file inside changed in 7 days. Folder timestamps are not used. A stale total of 100 MB or more is reported.
+- **Live, never offered:** a recent file, a session listed in `~/.claude/sessions`, or a session id or path on a running command line. A failed process or session-file read withholds every offer and is listed as blocked.
+- **Review, never reclaimable:** a dirty tree, stash, unpushed commit, registered worktree, repository with a worktree outside the entry, bare repository, or git state that could not be read.
+- **Lower bound:** when the time or file budget cuts a walk short the total says "At least", and the unexamined entries are not offered.
+
+Not covered: an idle session whose `s/<id>` scratchpad has not changed in 7 days and whose id is on no command line cannot be told from a finished one, so close idle sessions or check with their owner before deleting. Loose files directly in the root or a project directory are not measured. Cleanup has no handler for these kinds; deletion is manual after approval.
 
 ---
 
