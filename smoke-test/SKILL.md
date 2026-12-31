@@ -11,7 +11,12 @@ Use before claiming runtime behavior works, before handoff, and after deployment
 
 Scale verification to changed behavior and consequence (one real consumer call may settle a one-line config change; a release needs its agreed behavior and target matrix). Reuse existing checks without adding ceremony.
 
-Pure prose (plans, specs, README and other docs, memory notes, skill text, code comments) has no runtime smoke test: report `"nothing to smoke test - prose-only change"` and move on (a pass, not a skip; markdown linting is not a smoke test). Executable examples, operational configuration, and agent steering are not pure prose and require their relevant consumer or scenario check before rollout.
+Pure prose (plans, specs, README and other narrative docs, memory notes, code comments, and typo-only or wording-only edits to skill or instruction files that preserve operational behavior) has no runtime smoke test: report `"nothing to smoke test - prose-only change"` and move on (a pass, not a skip; markdown linting is not a smoke test, though configured doc linters still run as diff gates). Executable examples, operational configuration, and agent steering - any edit to a skill (`SKILL.md`), agent instruction file (`AGENTS.md`, rules), or prompt that adds, removes, or changes operational behavior (triggers, approval or decision rules, routing, gates, or required commands) - are not pure prose, are ineligible for prose-only N/A even when bundled with typo fixes, and require their relevant consumer or scenario check before rollout (or, when no automated harness covers the rule, exercising a concrete before/after decision case against the changed text and naming any remaining limit).
+
+Worked example - skill edits receive exactly one disposition:
+
+- **Typo-only skill edit** (fixing spelling, punctuation, or formatting in a `SKILL.md` without altering any trigger, rule, or required action) -> **pure prose**: report `"nothing to smoke test - prose-only change"` (configured markdown/doc linters still run as diff gates, not as a smoke test).
+- **Operational approval-rule edit** (changing a `SKILL.md` rule so a destructive action requires explicit owner approval instead of proceeding automatically) -> **agent steering (not pure prose)**: do not report prose-only N/A; run the skill's consumer or scenario check (or exercise the before/after decision case against the changed rule and report the evidence and remaining limits).
 
 > **Modes:** Default - run a smoke test on your changes. `smoke-test --init` - author a `SMOKE.md` for the project without claiming its commands ran; see [Creating a SMOKE.md](#creating-a-smokemd).
 

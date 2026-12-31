@@ -4,7 +4,7 @@ A skill that makes the agent run a smoke test after every change, before declari
 
 ## When it fires
 
-Before saying "done", "complete", "finished", "all set", or "ready to commit" - every time you finish implementing a feature, fixing a bug, refactoring, or changing configuration. The only exception is changes with no runtime effect (comments, docs, .gitignore).
+Before saying "done", "complete", "finished", "all set", or "ready to commit" - every time you finish implementing a feature, fixing a bug, refactoring, or changing configuration. The only exception is pure prose with no runtime or agent-steering effect (comments, narrative docs, typo-only or wording-only skill edits, `.gitignore`), which concludes N/A; executable examples, operational configuration, and operational agent-steering edits require their relevant consumer or scenario check.
 
 ## What it does
 
