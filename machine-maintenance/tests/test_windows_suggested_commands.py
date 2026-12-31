@@ -12,7 +12,7 @@ import pytest
 from mm import locations
 from mm.measure import TreeMeasure
 from mm.proc import ProcResult
-from mm.sections import disk, windows_disk, windows_processes, windows_repos
+from mm.sections import disk_caches, windows_disk, windows_processes, windows_repos
 
 NAME = "o'brien $x y"
 QUOTED_NAME = "o''brien $x y"
@@ -98,7 +98,7 @@ def test_browser_cache_removal_command_is_quoted(
     local = f"C:\\Users\\{user}\\AppData\\Local"
     root = f"{local}\\Google\\Chrome\\User Data"
     leaf = f"{root}\\Default\\Cache"
-    monkeypatch.setattr(disk, "_profile_names", lambda path: ["Default"])
+    monkeypatch.setattr(disk_caches, "_profile_names", lambda path: ["Default"])
     result = windows_disk.run(
         locations.Environment(
             "windows",

@@ -8,13 +8,17 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
 from mm import locations
+from mm.findings import Finding
 from mm.measure import TreeMeasure
 from mm.osprobes.win import ProbeError, RegistryMissing
 from mm.proc import ProcResult
-from mm.sections import windows_disk
+from mm.sections import SectionResult, merge_results, windows_disk, windows_temp
+
+TEST_USER = "test"
+DEFAULT_HOME = f"C:\\Users\\{TEST_USER}"
 
 
-def environment(home="C:\\Users\\test"):
+def environment(home=DEFAULT_HOME):
     return locations.Environment(
         "windows",
         home,
@@ -113,14 +117,22 @@ class StorageProbes(Probes):
 
 def test_missing_storage_policy_is_absent_not_blocked() -> None:
     result = windows_disk._storage_sense(StorageProbes(RegistryMissing("missing")))
-    assert result[3] == {"present": False, "enabled": False, "temp_cleanup": False}
-    assert result[2] == []
+    assert result.raw["storage_sense"] == {
+        "present": False,
+        "enabled": False,
+        "temp_cleanup": False,
+    }
+    assert result.blocked == ()
 
 
 def test_unreadable_storage_policy_is_blocked_with_null_fields() -> None:
     result = windows_disk._storage_sense(StorageProbes(ProbeError("denied")))
-    assert result[3] == {"present": None, "enabled": None, "temp_cleanup": None}
-    assert result[2]
+    assert result.raw["storage_sense"] == {
+        "present": None,
+        "enabled": None,
+        "temp_cleanup": None,
+    }
+    assert result.blocked
 
 
 class Entry:
@@ -172,26 +184,28 @@ def test_unity_editors_fill_raw_census() -> None:
 
 
 def test_vhdx_stat_failure_is_blocked_not_an_abort() -> None:
-    local = "C:\\Users\\test\\AppData\\Local"
+    env = environment()
+    local = env.variables["LOCALAPPDATA"]
     vhdx = Entry(local + "\\Docker\\disk.vhdx", stat_error=True)
-    rows, blocked = windows_disk._vhdx(
-        environment(),
+    result = windows_disk._vhdx(
+        env,
         lambda path: path.endswith("Docker"),
         lambda path: [vhdx],
         lambda path: True,
     )
-    assert rows == []
-    assert blocked and "disk.vhdx" in blocked[0]
+    assert result.raw["vhdx_files"] == []
+    assert result.blocked and "disk.vhdx" in result.blocked[0]
 
 
 def test_cache_targets_come_from_resolver_and_raw_census() -> None:
-    cache = "C:\\Users\\test\\AppData\\Local\\uv\\cache"
+    env = environment()
+    cache = env.variables["LOCALAPPDATA"] + "\\uv\\cache"
 
     def exists(path):
         return path == cache
 
     result = windows_disk.run(
-        environment(),
+        env,
         probes=Probes(ProcResult(argv=(), exit_code=1)),
         runner=lambda argv, **kwargs: ProcResult(argv=argv, exit_code=1),
         measure=lambda path, **kwargs: measured(200 * 1024 * 1024),
@@ -248,3 +262,85 @@ def test_other_drives_scan_every_fixed_drive_except_c(fixed, removable) -> None:
     )
     assert listed == ["D:\\"]
     assert [row["path"] for row in result.raw["other_drives"]] == ["D:\\model-cache"]
+
+
+def test_merge_results_preserves_order_and_does_not_mutate_inputs() -> None:
+    finding_a = Finding(
+        kind="a",
+        what="a",
+        evidence="a",
+        recommendation="delete",
+        rationale="a",
+        action_on_approval="a",
+        section="disk",
+        os="windows",
+    )
+    finding_b = Finding(
+        kind="b",
+        what="b",
+        evidence="b",
+        recommendation="delete",
+        rationale="b",
+        action_on_approval="b",
+        section="disk",
+        os="windows",
+    )
+    raw_first: dict[str, object] = {"first": 1}
+    raw_second: dict[str, object] = {"second": 2}
+    part_a = SectionResult((finding_a,), ("clean-a",), ("blocked-a",), raw_first)
+    part_b = SectionResult((finding_b,), ("clean-b",), ("blocked-b",), raw_second)
+
+    merged = merge_results([part_a, part_b], raw={"extra": 3})
+
+    assert merged.findings == (finding_a, finding_b)
+    assert merged.clean == ("clean-a", "clean-b")
+    assert merged.blocked == ("blocked-a", "blocked-b")
+    assert merged.raw == {"first": 1, "second": 2, "extra": 3}
+    assert raw_first == {"first": 1}
+    assert raw_second == {"second": 2}
+
+
+def test_windows_temp_probe_reports_opencode_and_pytest_findings() -> None:
+    env = environment()
+    temp = env.variables["LOCALAPPDATA"] + "\\Temp"
+    opencode = f"{temp}\\opencode"
+    pytest_dir = f"{temp}\\pytest-of-test"
+    children = [Entry(opencode, directory=True), Entry(pytest_dir, directory=True)]
+
+    def measure(path, **kwargs):
+        if path == opencode:
+            return measured(120 * 1024 * 1024)
+        return measured(60 * 1024 * 1024)
+
+    result = windows_temp.probe(
+        env,
+        measure=measure,
+        directory_exists=lambda path: path == temp,
+        list_dir=lambda path: children if path == temp else [],
+    )
+
+    assert [f.kind for f in result.findings] == [
+        "temp_opencode_diag",
+        "temp_pytest_dirs",
+    ]
+    assert result.blocked == ()
+    assert [row["name"] for row in result.raw["temp_children"]] == ["opencode"]
+
+
+def test_windows_temp_probe_enumeration_failure_is_blocked() -> None:
+    env = environment()
+    temp = env.variables["LOCALAPPDATA"] + "\\Temp"
+
+    def fail_list(path):
+        raise OSError("access denied")
+
+    result = windows_temp.probe(
+        env,
+        measure=lambda path, **kwargs: measured(),
+        directory_exists=lambda path: path == temp,
+        list_dir=fail_list,
+    )
+
+    assert result.findings == ()
+    assert result.raw == {"temp_children": []}
+    assert result.blocked and "Could not enumerate" in result.blocked[0]

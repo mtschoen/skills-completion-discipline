@@ -17,7 +17,7 @@ import pytest
 from mm import locations
 from mm.measure import TreeMeasure
 from mm.proc import ProcResult
-from mm.sections import disk
+from mm.sections import cache_specs, disk, disk_caches
 
 # kind -> (environment override that relocates it, expected source tag). The two
 # kinds with no documented override relocate through the per-OS table instead.
@@ -115,7 +115,7 @@ def _setup(
 @pytest.mark.parametrize("kind", sorted(NEW_SINGLE_KINDS))
 def test_new_unix_cache_kind_over_threshold_emits_a_finding(kind: str) -> None:
     environment, target, source, exists = _setup(kind)
-    spec = disk.CACHE_SPECS[kind]
+    spec = cache_specs.CACHE_SPECS[kind]
     size = spec.threshold + 1
     result = disk.run(
         environment,
@@ -170,7 +170,7 @@ def test_cache_removal_suggestion_round_trips_special_path_issue_159(
         special_cache_root = str(HOME / "xdg $dollar `touch injected` \"double' single")
         environment.variables["XDG_CACHE_HOME"] = special_cache_root
         special_target = str(PurePosixPath(special_cache_root) / "sublime-text/Index")
-    spec = disk.CACHE_SPECS[kind]
+    spec = cache_specs.CACHE_SPECS[kind]
 
     result = disk.run(
         environment,
@@ -191,7 +191,7 @@ def test_new_unix_cache_kind_under_threshold_is_clean_not_a_finding(
     kind: str,
 ) -> None:
     environment, target, _source, exists = _setup(kind)
-    spec = disk.CACHE_SPECS[kind]
+    spec = cache_specs.CACHE_SPECS[kind]
     size = max(0, spec.threshold - 1)
     result = disk.run(
         environment,
@@ -244,7 +244,7 @@ def test_a_table_kind_follows_xdg_cache_home() -> None:
     environment, target, source, exists = _setup("cache_sublime_index")
     assert source == "table"
     assert target == str(HOME / "xdg" / "sublime-text" / "Index")
-    spec = disk.CACHE_SPECS["cache_sublime_index"]
+    spec = cache_specs.CACHE_SPECS["cache_sublime_index"]
     result = disk.run(
         environment,
         runner=_fail_runner,
@@ -271,7 +271,7 @@ def test_a_query_answer_tags_the_source_as_query() -> None:
         home=str(HOME),
         variables={"HOME": str(HOME), "PATH": ""},
     )
-    spec = disk.CACHE_SPECS["cache_go_build"]
+    spec = cache_specs.CACHE_SPECS["cache_go_build"]
     result = disk.run(
         environment,
         runner=runner,
@@ -304,7 +304,7 @@ def test_the_macos_column_resolves_on_a_linux_runner(
         target = str(HOME / expected_rel)
         exists = _exists(target)
     assert target == str(HOME / expected_rel)
-    spec = disk.CACHE_SPECS[kind]
+    spec = cache_specs.CACHE_SPECS[kind]
     result = disk.run(
         environment,
         runner=_fail_runner,
@@ -326,7 +326,9 @@ def _chrome_profile(
     # The profile listing reads the real directory, so it is replaced by the
     # one profile the model has.
     monkeypatch.setattr(
-        disk, "_profile_names", lambda path: ["Default"] if path == str(root) else []
+        disk_caches,
+        "_profile_names",
+        lambda path: ["Default"] if path == str(root) else [],
     )
     environment = locations.Environment(
         os_name="linux",
@@ -374,7 +376,9 @@ def test_browser_removal_suggestion_round_trips_special_path_issue_159(
     profile = root / "Default"
     leaf = profile / "Cache"
     monkeypatch.setattr(
-        disk, "_profile_names", lambda path: ["Default"] if path == str(root) else []
+        disk_caches,
+        "_profile_names",
+        lambda path: ["Default"] if path == str(root) else [],
     )
     environment = locations.Environment(
         os_name="linux",
@@ -445,7 +449,7 @@ def _unity_hub(
     editor_root = HOME / "Unity" / "Hub" / "Editor"
     # The install listing reads the real directory, so it is replaced.
     monkeypatch.setattr(
-        disk,
+        disk_caches,
         "_list_dirs",
         lambda path: list(versions) if path == str(editor_root) else [],
     )

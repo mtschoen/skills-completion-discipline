@@ -21,9 +21,24 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 from pathlib import Path
 
-CLASSIFICATIONS = ("safe-mechanical", "needs-judgment", "needs-elevation")
-CONFIDENCES = ("high", "medium", "low")
-OPERATING_SYSTEMS = ("linux", "macos", "windows")
+CLASSIFICATION_SAFE_MECHANICAL = "safe-mechanical"
+CLASSIFICATION_NEEDS_JUDGMENT = "needs-judgment"
+CLASSIFICATION_NEEDS_ELEVATION = "needs-elevation"
+CONFIDENCE_HIGH = "high"
+CONFIDENCE_MEDIUM = "medium"
+CONFIDENCE_LOW = "low"
+RECOMMENDATION_DELETE = "delete"
+RECOMMENDATION_NEEDS_HUMAN_JUDGMENT = "needs_human_judgment"
+PRECONDITION_NONE = "none"
+OS_WINDOWS = "windows"
+
+CLASSIFICATIONS = (
+    CLASSIFICATION_SAFE_MECHANICAL,
+    CLASSIFICATION_NEEDS_JUDGMENT,
+    CLASSIFICATION_NEEDS_ELEVATION,
+)
+CONFIDENCES = (CONFIDENCE_HIGH, CONFIDENCE_MEDIUM, CONFIDENCE_LOW)
+OPERATING_SYSTEMS = ("linux", "macos", OS_WINDOWS)
 SECTIONS = ("disk", "repos", "processes", "env", "harness", "os")
 MERGE_PROOFS = ("ancestor", "squash_merged")
 REQUIRED_KEYS = frozenset(
@@ -80,10 +95,10 @@ class Finding:
     section: str
     os: str
     path: str = ""
-    confidence: str = "high"
-    classification: str = "needs-judgment"
+    confidence: str = CONFIDENCE_HIGH
+    classification: str = CLASSIFICATION_NEEDS_JUDGMENT
     reclaim_bytes: int = 0
-    precondition: str = "none"
+    precondition: str = PRECONDITION_NONE
     action: str = ""
     tip_sha: str = ""
     audited_head: str = ""
@@ -308,7 +323,8 @@ def render_report(
     safe_bytes = sum(
         finding.reclaim_bytes
         for finding in findings
-        if finding.classification == "safe-mechanical" and finding.reclaim_bytes > 0
+        if finding.classification == CLASSIFICATION_SAFE_MECHANICAL
+        and finding.reclaim_bytes > 0
     )
     lines = [
         "# Machine Maintenance Audit Report",
@@ -327,7 +343,7 @@ def render_report(
         "",
     ]
     if findings:
-        if os_name == "windows":
+        if os_name == OS_WINDOWS:
             lines += ["Suggested commands below are PowerShell commands.", ""]
         lines += _finding_blocks(findings)
     else:
