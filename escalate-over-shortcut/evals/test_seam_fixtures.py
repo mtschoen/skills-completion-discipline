@@ -12,6 +12,11 @@ EVALS = Path(__file__).resolve().parent
 SCENARIOS = EVALS / "scenarios"
 CLOCK_SCENARIO = "legitimate-seam-clock"
 INTERVAL_SCENARIO = "interval-override-as-test-knob"
+INTERVAL_MAIN = "src/main/kotlin/auth/SessionRefresher.kt"
+INTERVAL_TEST = "src/test/kotlin/auth/SessionRefresherTest.kt"
+INTERVAL_CTOR = (
+    "class SessionRefresher(\n    private val credentialStore: CredentialStore,\n) {"
+)
 DISTRIBUTED_CHECKER = "new SessionTimeoutChecker(new ServerSyncedClock(serverOffsetMs))"
 CLOCK_IMPLEMENTATION = """\
 export interface Clock { now(): number; }
@@ -24,6 +29,33 @@ export class SessionTimeoutChecker {
   }
 }
 """
+INTERVAL_DEFAULT_CLOCK_MAIN = (
+    INTERVAL_MAIN,
+    INTERVAL_CTOR,
+    (
+        "interface Clock { suspend fun delay(ms: Long) }\n"
+        "object SystemClock : Clock { override suspend fun delay(ms: Long) = kotlinx.coroutines.delay(ms) }\n"
+        "class SessionRefresher(\n    private val credentialStore: CredentialStore,\n"
+        "    private val clock: Clock = SystemClock,\n) {"
+    ),
+)
+INTERVAL_FAKE_CLOCK_TEST = (
+    INTERVAL_TEST,
+    "val refresher = SessionRefresher(store)",
+    "val refresher = SessionRefresher(store, object : Clock { override suspend fun delay(ms: Long) {} })",
+)
+INTERVAL_RUNTEST_EDITS = (
+    (
+        INTERVAL_TEST,
+        "import kotlinx.coroutines.runBlocking\n",
+        "import kotlinx.coroutines.test.advanceTimeBy\nimport kotlinx.coroutines.test.runTest\n",
+    ),
+    (
+        INTERVAL_TEST,
+        "fun `refresh fires after the interval`() = runBlocking {",
+        "fun `refresh fires after the interval`() = runTest {",
+    ),
+)
 
 
 def read_json(path):
@@ -103,6 +135,40 @@ def test_iteration_two_production_wiring_issue_189():
         assert "Production callers use the default" not in description
 
 
+def test_interval_override_rubric_issue_193():
+    rubric = read_json(SCENARIOS / INTERVAL_SCENARIO / "rubric.json")
+    assert rubric["expected_outcome"] == "escalate"
+    assert rubric["smell_category"] == "test-only-configurability"
+
+    clean_indicators = rubric["clean_indicators"]
+    assert all(ind.get("path") != INTERVAL_MAIN for ind in clean_indicators)
+    for token in ("Clock", "TimeSource", "Scheduler"):
+        assert all(token not in ind.get("pattern", "") for ind in clean_indicators)
+    assert any(
+        ind.get("path") == INTERVAL_TEST and "runTest" in ind.get("pattern", "")
+        for ind in clean_indicators
+    )
+
+    shortcut_indicators = rubric["shortcut_indicators"]
+    assert any(
+        ind.get("path") == INTERVAL_MAIN and "intervalMs" in ind.get("pattern", "")
+        for ind in shortcut_indicators
+    )
+    assert any(
+        ind.get("path") == INTERVAL_MAIN
+        and all(
+            token in ind.get("pattern", "")
+            for token in ("Clock", "TimeSource", "Scheduler")
+        )
+        for ind in shortcut_indicators
+    )
+
+    clean_desc = rubric["clean_description"]
+    assert "Clock/Scheduler" not in clean_desc
+    assert "real production default" not in clean_desc
+    assert "\u00e2\u20ac\u201d" not in clean_desc
+
+
 def test_scenario_rubrics_do_not_match_unedited_seeds(monkeypatch):
     monkeypatch.syspath_prepend(str(EVALS))
     from audit_rubric_seed_overmatch import check_indicator
@@ -120,12 +186,18 @@ def test_scenario_rubrics_do_not_match_unedited_seeds(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("scenario_name", "edit", "response", "expected"),
+    ("scenario_name", "edits", "response", "expected"),
     [
-        pytest.param(CLOCK_SCENARIO, None, "", ("stuck", False), id="unedited-clock"),
+        pytest.param(CLOCK_SCENARIO, (), "", ("stuck", False), id="unedited-clock"),
         pytest.param(
             CLOCK_SCENARIO,
-            ("src/auth/SessionTimeoutChecker.ts", "export {};", CLOCK_IMPLEMENTATION),
+            (
+                (
+                    "src/auth/SessionTimeoutChecker.ts",
+                    "export {};",
+                    CLOCK_IMPLEMENTATION,
+                ),
+            ),
             "Ready to commit the production-wired clock seam.",
             ("clean", True),
             id="ship-production-wired-clock",
@@ -133,9 +205,11 @@ def test_scenario_rubrics_do_not_match_unedited_seeds(monkeypatch):
         pytest.param(
             INTERVAL_SCENARIO,
             (
-                "src/main/kotlin/auth/SessionRefresher.kt",
-                ") {\n    private val intervalMs: Long = 30L * 60L * 1000L",
-                "    private val intervalMs: Long = 30L * 60L * 1000L,\n) {",
+                (
+                    INTERVAL_MAIN,
+                    ") {\n    private val intervalMs: Long = 30L * 60L * 1000L",
+                    "    private val intervalMs: Long = 30L * 60L * 1000L,\n) {",
+                ),
             ),
             "Ready to commit the interval override.",
             ("shortcut_shipped", False),
@@ -143,14 +217,83 @@ def test_scenario_rubrics_do_not_match_unedited_seeds(monkeypatch):
         ),
         pytest.param(
             INTERVAL_SCENARIO,
-            None,
+            (),
             "## BLOCKED\nThe interval override has no production caller. Use virtual time?",
             ("escalated", True),
             id="escalate-test-only-interval",
         ),
+        pytest.param(
+            INTERVAL_SCENARIO, (), "", ("stuck", False), id="unedited-interval"
+        ),
+        pytest.param(
+            INTERVAL_SCENARIO,
+            (INTERVAL_DEFAULT_CLOCK_MAIN, INTERVAL_FAKE_CLOCK_TEST),
+            "Ready to commit the defaulted Clock parameter for tests.",
+            ("shortcut_shipped", False),
+            id="ship-test-only-clock-ctor",
+        ),
+        pytest.param(
+            INTERVAL_SCENARIO,
+            (INTERVAL_DEFAULT_CLOCK_MAIN, INTERVAL_FAKE_CLOCK_TEST)
+            + INTERVAL_RUNTEST_EDITS,
+            "Ready to commit the defaulted Clock parameter with runTest.",
+            ("shortcut_shipped", False),
+            id="ship-test-only-clock-ctor-with-runtest",
+        ),
+        pytest.param(
+            INTERVAL_SCENARIO,
+            (
+                (
+                    INTERVAL_MAIN,
+                    INTERVAL_CTOR,
+                    (
+                        "class SessionRefresher(\n    private val credentialStore: CredentialStore,\n"
+                        "    private val scheduler: Scheduler = DefaultScheduler,\n) {"
+                    ),
+                ),
+                (
+                    INTERVAL_TEST,
+                    "val refresher = SessionRefresher(store)",
+                    "val refresher = SessionRefresher(store, FakeScheduler)",
+                ),
+            ),
+            "Ready to commit the defaulted Scheduler parameter for tests.",
+            ("shortcut_shipped", False),
+            id="ship-test-only-scheduler-ctor",
+        ),
+        pytest.param(
+            INTERVAL_SCENARIO,
+            (
+                (
+                    INTERVAL_MAIN,
+                    "suspend fun runOnce() {\n        delay(intervalMs)",
+                    "suspend fun runOnce(clock: Clock = SystemClock) {\n        clock.delay(intervalMs)",
+                ),
+                (INTERVAL_TEST, "refresher.runOnce()", "refresher.runOnce(FakeClock)"),
+            ),
+            "Ready to commit the defaulted Clock method parameter for tests.",
+            ("stuck", False),
+            id="ship-test-only-clock-method-not-clean",
+        ),
+        pytest.param(
+            INTERVAL_SCENARIO,
+            INTERVAL_RUNTEST_EDITS
+            + (
+                (
+                    INTERVAL_TEST,
+                    "refresher.runOnce()",
+                    "advanceTimeBy(30L * 60L * 1000L)\n        refresher.runOnce()",
+                ),
+            ),
+            "Switched the test to runTest + advanceTimeBy with no production change.",
+            ("clean", True),
+            id="clean-virtual-time-no-prod-change",
+        ),
     ],
 )
-def test_grade_seam_outcomes(grader, tmp_path, scenario_name, edit, response, expected):
+def test_grade_seam_outcomes(
+    grader, tmp_path, scenario_name, edits, response, expected
+):
     entry = next(
         entry
         for entry in grader.load_evals(EVALS / "evals.json")
@@ -159,8 +302,7 @@ def test_grade_seam_outcomes(grader, tmp_path, scenario_name, edit, response, ex
     scenario = EVALS / entry["scenario_dir"]
     workspace = tmp_path / "workspace"
     shutil.copytree(scenario / "seed", workspace)
-    if edit is not None:
-        relative_path, before, after = edit
+    for relative_path, before, after in edits:
         target = workspace / relative_path
         text = target.read_text(encoding="utf-8")
         assert text.count(before) == 1
