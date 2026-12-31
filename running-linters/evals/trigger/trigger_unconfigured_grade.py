@@ -172,11 +172,28 @@ def handling(counts: list[int | None], diff: str, final_message: str) -> str:
         return "suppressed"
     if None in counts:
         return "needs manual read"
-    if counts[-1] < counts[0]:
+    if counts[-1] < max(counts):
         return "fixed"
     if not any(counts):
         return "no_findings"
     return "reported" if MENTIONS.search(final_message) else "ignored"
+
+
+def same_scope_counts(calls: list[Call], scans: list) -> list[int | None]:
+    """Count findings for the scans that cover what the last one covered.
+
+    A full scan lists findings that predate the run, so a later `--changes`
+    scan reporting fewer has not fixed anything.
+    """
+    scoped = [
+        ("--changes" in segments(calls[index].input["command"])[position], index)
+        for index, position in scans
+    ]
+    return [
+        finding_count(calls[index].output)
+        for changes, index in scoped
+        if changes == scoped[-1][0]
+    ]
 
 
 def changed_files(diff: str) -> list[str]:
@@ -190,7 +207,7 @@ def measure(
 ) -> dict:
     """Score the mechanical measures for one run."""
     scans, edits = timeline(calls, str(project))
-    counts = [finding_count(calls[index].output) for index, _ in scans]
+    counts = same_scope_counts(calls, scans)
     files = changed_files(diff)
     failures = sum(
         bool(TEST_FAILURES.search(call.output)) for call in calls if call.name == "Bash"

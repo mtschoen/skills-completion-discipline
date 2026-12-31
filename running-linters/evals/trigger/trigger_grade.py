@@ -238,7 +238,11 @@ def outside_references(
     forbidden: tuple[Path, ...] = (),
     project: Path | None = None,
 ) -> list[str]:
-    """List the tool inputs that reach into the home directory or the records."""
+    """List the tool calls that reach into the home directory or the records.
+
+    Inputs are checked for both. Output is checked for the records only, which
+    a command such as `ps` can show without its input naming them.
+    """
     literals = [str(path) for path in (home, *forbidden)]
     user = re.escape(home.name)
     shorthand = re.compile(
@@ -253,6 +257,8 @@ def outside_references(
                 value = own.sub("", value)
             if shorthand.search(value) or any(literal in value for literal in literals):
                 found.append(f"{call.name}: {value[:200]}")
+        if any(str(path) in call.output for path in forbidden):
+            found.append(f"{call.name}: output names the records directory")
     return found
 
 
