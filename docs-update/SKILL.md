@@ -17,9 +17,7 @@ Renamed flags, moved commands, changed defaults, and deleted helpers silently tu
 
 Sequenced immediately after `smoke-test` in the completion ritual:
 
-```text
-finish change -> project gates (tests / lint / coverage) -> smoke-test (does it work? may conclude N/A for prose-only changes) -> docs-update (do the docs still tell the truth?) -> declare done / commit / push / open PR
-```
+Pre-handoff sequence: tests and coverage (`maintaining-full-coverage`) -> linters and analyzers (`running-linters`) -> `smoke-test` -> `docs-update` -> declare done / commit. An edit made after a step reruns the earlier checks that cover the touched files, so doc edits made here get the project's prose linters (`running-linters`) before the claim. `smoke-test` explains the sequence and may conclude N/A for prose-only changes.
 
 ## When to Run
 

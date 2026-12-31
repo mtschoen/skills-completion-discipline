@@ -1,6 +1,6 @@
 # Completion discipline
 
-Eight skills that decide what an agent owes the work at the point it stops.
+Nine skills that decide what an agent owes the work at the point it stops.
 
 Coding agents are systematically overconfident about being finished. They
 report success from the absence of an error rather than the presence of
@@ -19,7 +19,8 @@ and asks a question that has to be answered before the work can be handed over.
 
 | Skill | The question it forces |
 | --- | --- |
-| [`maintaining-full-coverage`](maintaining-full-coverage/) | Did the coverage and lint bars hold, or did you move them? |
+| [`maintaining-full-coverage`](maintaining-full-coverage/) | Did the coverage bar hold, or did you move it? |
+| [`running-linters`](running-linters/) | Did every static check CI runs actually run, and what did it find? |
 | [`smoke-test`](smoke-test/) | Did you actually run it? |
 | [`docs-update`](docs-update/) | Did this change make any documentation lie? |
 | [`escalate-over-shortcut`](escalate-over-shortcut/) | Is this a solution, or a suppression of the problem? |
@@ -33,8 +34,9 @@ session that has sat idle near the prompt-cache cliff, so an abandoned session i
 wrapped instead of compacted. It also nudges at 250K and again at 300K tokens of context (once each) and
 prints an exit reminder when a session ends without a wrap. See [`wrap/references/mod.md`](wrap/references/mod.md).
 
-They compose deliberately, and in that order. The first four settle the change
-itself: `maintaining-full-coverage` proves it did not cost quality elsewhere,
+They compose deliberately, and in that order. The first five settle the change
+itself: `maintaining-full-coverage` proves its lines are tested,
+`running-linters` proves the static checks ran and came back clean,
 `smoke-test` proves it runs, `docs-update` catches the prose it invalidated, and
 `escalate-over-shortcut` catches the case where the agent's own draft is a
 dressed-up workaround. The last four settle everything around it:

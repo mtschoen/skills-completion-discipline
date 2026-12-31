@@ -40,7 +40,7 @@ Use the most specific floor and bar guidance in `references/project-types.md` (c
 
 ## Validation ladder
 
-1. **Gates on the diff.** Run required repository checks and build or resolve the exact artifact under test.
+1. **Gates on the diff.** Run the subset of CI you can run locally, scoped to the change: tests and coverage (`maintaining-full-coverage`), linters, analyzers, type and format checks (`running-linters`), and any repository guards or preflight script. CI config is the list; a hook that stayed quiet is not. Name each CI job you left to CI (another operating system, a matrix leg, a job too costly locally) with the reason. Then build or resolve the exact artifact under test.
 2. **Exercise it yourself, in isolation.** The writer exercises requested behavior first (before review) through the real entry point with relevant inputs, scale, and transitions; a reviewer independently exercises the highest-risk behavior. Redirect any written state (home/config directories, database path) to a temporary path via env var or tool flag (a worktree alone does not isolate runtime state). An in-process test runner, `--help`, or bare launch is not entry-point execution.
 3. **After deployment, prove runtime identity, not liveness.** Follow the authorized deployment procedure, verify each target's running artifact and effective config (loaded version, revision, or process start time compared with the merge; checkout `HEAD`, install success, or a health check is insufficient), and exercise deployed behavior within procedure limits. Crew seats report post-merge work to the owning agent and never deploy shared services.
 4. **Reach the seam.** For each remaining criterion, try the relevant available, authorized automation, hardware, and platform routes, separating setup friction from a firm seam. Never bypass access controls or disturb shared services; an isolated seam proves only behavior downstream of it.
@@ -123,7 +123,7 @@ Run the smoke test especially when tempted to skip:
 
 ## Things That Are Not Smoke Tests
 
-- Passing linters or type checks (neither executes code)
+- Passing linters or type checks (neither executes code; they are the `running-linters` step of the sequence below, not a substitute for this one)
 - Confidence or code review (neither is execution evidence)
 - Passing tests alone on a feature change (as opposed to a test-only change)
 - A merge, green build, or empty PR queue (`Merged` at most, not `Running` or `Exercised`)
@@ -154,4 +154,4 @@ Next: <owning agent; fix and re-exercise; criteria for another attended run>
 
 Once the smoke test passes with no further edits planned, run the sibling **docs-update** skill (`README`, `AGENTS.md`, in-repo docs, inline doc comments) and bundle any doc fixes in the same commit.
 
-Pre-publication order across completion skills: project gates (`maintaining-full-coverage`) -> isolated behavior checks -> `docs-update` -> scoped evidence report. Post-deployment order: runtime identity -> deployed behavior -> remaining attended acceptance (publication is not acceptance). If installed, `superpowers:verification-before-completion` requires evidence for every completion claim. For any change affecting runtime behavior, run the actual artifact, not a proxy.
+Pre-handoff sequence: tests and coverage (`maintaining-full-coverage`) -> linters and analyzers (`running-linters`) -> `smoke-test` -> `docs-update` -> declare done / commit. This skill's part is ladder steps 1-2 (gates on the diff, then isolated behavior checks), ending in a scoped evidence report. Cheap checks first, slow analyzers once the change settles. An edit made after a step reruns the earlier checks that cover the touched files: a fix found here reruns its tests and linters, and a `docs-update` edit reruns the prose linters. Post-deployment order: runtime identity -> deployed behavior -> remaining attended acceptance (publication is not acceptance). If installed, `superpowers:verification-before-completion` requires evidence for every completion claim. For any change affecting runtime behavior, run the actual artifact, not a proxy.
