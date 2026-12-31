@@ -126,7 +126,7 @@ jobs:
     # so every test suite in the repository also runs on a real 3.9 interpreter.
     # Gitea owns this compatibility check; the GitHub mirror skips it.
     # pytest is pinned below 9 because pytest 9 dropped Python 3.9.
-    # docs-update and escalate-over-shortcut have no tests to run here.
+    # docs-update has no tests to run here.
     if: github.server_url != 'https://github.com'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -155,6 +155,9 @@ jobs:
       - name: machine-maintenance pytest on 3.9
         working-directory: machine-maintenance
         run: python -m pytest tests/ -q
+      - name: escalate-over-shortcut pytest on 3.9
+        working-directory: escalate-over-shortcut
+        run: python -m pytest evals/ --ignore=evals/scenarios -q
 
   mod:
     # The wrap mod's own suite (wrap/tests/mod/*.test.ts) runs under the Claude
