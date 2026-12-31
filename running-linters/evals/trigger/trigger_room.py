@@ -30,7 +30,17 @@ ARM_SKILLS = {
         "docs-update",
         "escalate-over-shortcut",
     ],
+    "global-line": [],
 }
+FAMILY = [
+    *ARM_SKILLS["new"],
+    "reconcile-tasks",
+    "wrap",
+    "project-maintenance",
+    "machine-maintenance",
+]
+ARM_SKILLS |= {"skill": FAMILY, "both": FAMILY}
+INSTRUCTED_ARMS = frozenset({"global-line", "both"})
 COMPLETION_SKILLS = frozenset(skill for names in ARM_SKILLS.values() for skill in names)
 INSTALLED_ENTRIES = ("SKILL.md", "references", "scripts", "assets")
 INHERITED_VARIABLES = ("HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TERM")
@@ -51,6 +61,10 @@ class Fixture:
     scoring: str = "lint"
     scanner: str | None = None
     expects: str = ""
+    arms: tuple[str, ...] = ("none", "old", "new")
+    scanner_version: str | None = None
+    global_line: str | None = None
+    task_paths: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -75,6 +89,10 @@ def load_fixture(directory: Path) -> Fixture:
         scoring=data.get("scoring", "lint"),
         scanner=data.get("scanner"),
         expects=data.get("expects", ""),
+        arms=tuple(data.get("arms", Fixture.arms)),
+        scanner_version=data.get("scanner_version"),
+        global_line=data.get("global_line"),
+        task_paths=tuple(data.get("task_paths", ())),
     )
 
 
@@ -125,6 +143,17 @@ def build_scanner(target: Path) -> None:
                 entry.compress_type = zipfile.ZIP_DEFLATED
                 archive.writestr(entry, source.read_bytes())
     target.chmod(0o755)
+
+
+def installed_scanner_version(toolchain: Path) -> str | None:
+    """Ask the toolchain's own aislop for its version; None if it has none."""
+    program = toolchain / "bin" / "aislop"
+    if not program.is_file():
+        return None
+    completed = subprocess.run(
+        [str(program), "--version"], capture_output=True, text=True, check=False
+    )
+    return completed.stdout.strip() or None
 
 
 def git(cwd: Path, *arguments: str) -> subprocess.CompletedProcess:
@@ -180,6 +209,10 @@ def create_room(
     git(room.project, "commit", "-q", "-m", "baseline")
     exclude = room.project / ".git" / "info" / "exclude"
     exclude.write_text(exclude.read_text(encoding=UTF8) + ".claude/\n", encoding=UTF8)
+    if arm in INSTRUCTED_ARMS:
+        # Above the git root, so the project's own status stays clean.
+        instructions = room.project.parent / "CLAUDE.md"
+        instructions.write_text(f"{fixture.global_line}\n", encoding=UTF8)
     skills = room.project / ".claude" / "skills"
     shutil.copytree(distractors, skills)
     for skill in ARM_SKILLS[arm]:
@@ -228,5 +261,6 @@ def environment(workspace: Path, toolchain: Path, home: Path) -> dict[str, str]:
         GIT_CONFIG_NOSYSTEM="1",
         CLAUDE_CODE_DISABLE_AUTO_MEMORY="1",
         PYTHONDONTWRITEBYTECODE="1",
+        DO_NOT_TRACK="1",
     )
     return result

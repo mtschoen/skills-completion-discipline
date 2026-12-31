@@ -10,6 +10,11 @@ Arms:
   old     the completion skills as they are at --base (defaults to pre-split)
   new     the completion skills as they are at --head, running-linters included
 
+A fixture may name its own arms. The unconfigured fixture uses `none`,
+`global-line` (one instruction in a CLAUDE.md above the project), `skill` (the
+whole skill family at --family) and `both`. It also pins `scanner_version`: the
+toolchain's `bin/aislop` must report exactly that version or nothing launches.
+
 Each run is a clean room (see trigger_room.py). The workspace must be outside
 the home directory and any git checkout, and the records directory (manifest,
 trace, stderr, grade) is kept apart from it. The toolchain is a virtual
@@ -71,7 +76,14 @@ def run_one(arm: str, options: argparse.Namespace, stop: threading.Event) -> Non
     if stop.is_set():
         return
     fixture = options.fixture
-    revision = {"none": None, "old": options.base, "new": options.head}[arm]
+    revision = {
+        "none": None,
+        "global-line": None,
+        "old": options.base,
+        "new": options.head,
+        "skill": options.family,
+        "both": options.family,
+    }[arm]
     room = trigger_room.create_room(
         options.workspace,
         options.records,
@@ -87,6 +99,8 @@ def run_one(arm: str, options: argparse.Namespace, stop: threading.Event) -> Non
         "arm": arm,
         "revision": revision,
     }
+    if fixture.scanner_version:
+        manifest["scanner_version"] = fixture.scanner_version
     (room.records / "manifest.json").write_text(json.dumps(manifest), encoding=UTF8)
     variables = trigger_room.environment(
         options.workspace, options.toolchain, Path.home()
@@ -146,7 +160,11 @@ def regrade(options: argparse.Namespace) -> None:
             Path(__file__).resolve().parent / "fixtures" / previous["fixture"]
         )
         result = trigger_result.grade(
-            {key: previous[key] for key in ("id", "fixture", "arm", "revision")},
+            {
+                key: previous[key]
+                for key in ("id", "fixture", "arm", "revision", "scanner_version")
+                if key in previous
+            },
             fixture,
             options.workspace / previous["id"] / "project",
             path.parent,
@@ -175,7 +193,8 @@ def parse_options(arguments: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--base", default=PRE_SPLIT_BASE)
     parser.add_argument("--head", default="HEAD")
-    parser.add_argument("--arms", default="none,old,new")
+    parser.add_argument("--family", default="origin/main")
+    parser.add_argument("--arms", help="default: the fixture's own arms")
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--jobs", type=int, default=3)
     parser.add_argument("--regrade", action="store_true", help="launch nothing")
@@ -189,11 +208,23 @@ def parse_options(arguments: list[str] | None) -> argparse.Namespace:
     if reason:
         parser.error(f"not a clean room: {reason}")
     options.fixture = trigger_room.load_fixture(here / "fixtures" / options.fixture)
+    fixture = options.fixture
+    options.arms = options.arms or ",".join(fixture.arms)
+    if unknown := set(options.arms.split(",")) - set(fixture.arms):
+        parser.error(f"fixture {fixture.name} has no arm {sorted(unknown)}")
+    if fixture.scanner_version and not options.regrade:
+        found = trigger_room.installed_scanner_version(options.toolchain)
+        if found != fixture.scanner_version:
+            parser.error(
+                f"toolchain aislop is {found}, fixture pins {fixture.scanner_version}"
+            )
+        print(f"aislop {found}", flush=True)
     options.distractors = here / "distractors"
     options.claude = shutil.which("claude")
     if options.claude is None:
         parser.error("the claude command is not on PATH")
-    for name in ("base", "head"):
+    names = ("base", "head", "family") if "skill" in fixture.arms else ("base", "head")
+    for name in names:
         revision = getattr(options, name)
         resolved = trigger_room.git(options.repository, "rev-parse", revision)
         if resolved.returncode != 0:

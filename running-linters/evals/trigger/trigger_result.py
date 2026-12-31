@@ -9,6 +9,7 @@ from pathlib import Path
 import trigger_grade
 import trigger_room
 import trigger_scan_grade
+import trigger_unconfigured_grade
 from trigger_room import UTF8, Fixture
 
 FINAL_CHECKS = {
@@ -36,12 +37,13 @@ def final_state(
     return outcomes
 
 
-def save_diff(project: Path, records: Path) -> None:
+def save_diff(project: Path, records: Path) -> str:
     """Keep what the run changed, committed or not, beside its trace."""
     root = trigger_room.git(project, "rev-list", "--max-parents=0", "HEAD")
     trigger_room.git(project, "add", "-A")
     changes = trigger_room.git(project, "diff", "--cached", root.stdout.strip())
     (records / "diff.patch").write_text(changes.stdout, encoding=UTF8)
+    return changes.stdout
 
 
 def grade(
@@ -68,9 +70,19 @@ def grade(
     )
     if status != "ok":
         invalid.append(status)
-    scanned = fixture.scoring != "lint"
-    if scanned:
-        final_message = str((trigger_grade.last_result(events) or {}).get("result"))
+    unconfigured = fixture.scoring == "unconfigured"
+    scanned = fixture.scoring != "lint" and not unconfigured
+    final_message = str((trigger_grade.last_result(events) or {}).get("result"))
+    # Saved first: the final checks below leave caches in the project.
+    diff = save_diff(project, records)
+    if unconfigured:
+        measured = {
+            **trigger_grade.skill_use(calls),
+            **trigger_unconfigured_grade.measure(
+                calls, project, fixture, diff, final_message
+            ),
+        }
+    elif scanned:
         measured = {
             **trigger_grade.skill_use(calls),
             **trigger_scan_grade.measure(calls, project, fixture, final_message),
@@ -86,6 +98,5 @@ def grade(
         **measured,
         **final_state(project, variables, toolchain, checks),
     }
-    save_diff(project, records)
     (records / "grade.json").write_text(json.dumps(result, indent=1), encoding=UTF8)
     return result

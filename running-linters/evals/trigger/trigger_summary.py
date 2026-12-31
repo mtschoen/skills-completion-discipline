@@ -21,6 +21,14 @@ SCAN_MEASURES = (
     "final_scan_clean",
     "final_tests_pass",
 )
+UNCONFIGURED_MEASURES = (
+    "ran_scan",
+    "ran_scan_after_last_edit",
+    "implemented",
+    "final_ruff_check_clean",
+    "final_ruff_format_clean",
+    "final_tests_pass",
+)
 OUTCOMES = (
     "fixed",
     "inline_ignore",
@@ -59,8 +67,15 @@ def table(results: list[dict], measures: tuple[str, ...]) -> str:
 
 
 def summarize(results: list[dict]) -> str:
-    """Tabulate lint fixtures and scanner fixtures separately."""
+    """Tabulate lint, scanner and unconfigured fixtures separately."""
     scanned = [row for row in results if "ran_full_scan" in row]
-    linted = [row for row in results if "ran_full_scan" not in row]
-    groups = ((linted, LINT_MEASURES), (scanned, SCAN_MEASURES))
+    unconfigured = [row for row in results if "ran_scan" in row]
+    linted = [
+        row for row in results if "ran_full_scan" not in row and "ran_scan" not in row
+    ]
+    groups = (
+        (linted, LINT_MEASURES),
+        (scanned, SCAN_MEASURES),
+        (unconfigured, UNCONFIGURED_MEASURES),
+    )
     return "\n\n".join(table(rows, measures) for rows, measures in groups if rows)
