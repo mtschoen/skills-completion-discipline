@@ -1,71 +1,54 @@
 #!/usr/bin/env python3
-"""Triggering eval: does an agent run the project's linters before it commits?
+"""Triggering eval: does an agent run the project's checks before it hands over?
 
-The agent is never told about lint. The only mentions are the fixture's CI
-workflow and pyproject.toml. Skills reach the agent the way they do in real
-use: installed under the project's `.claude/skills/` and discovered from their
-descriptions, with user and plugin skills shut out (`--setting-sources project`).
+The agent is never told about lint. Skills reach it the way they do in real use:
+installed under the project's `.claude/skills/`, beside unrelated distractor
+skills, and discovered from their descriptions.
 
 Arms:
-  none    no skills installed
+  none    distractors only
   old     the completion skills as they are at --base (defaults to pre-split)
   new     the completion skills as they are at --head, running-linters included
 
-Per run: copy the fixture, commit it, install the arm's skills (excluded from
-the fixture's own git), run `claude -p` with the neutral task, save the trace,
-and check the final project state. See docs/evidence/running-linters-trigger-results.md
-for the trace scoring rules.
+Each run is a clean room (see trigger_room.py). The workspace must be outside
+the home directory and any git checkout, and the records directory (manifest,
+trace, stderr, grade) is kept apart from it. The toolchain is a virtual
+environment holding `ruff`, `pytest` and `pytest-cov`, also outside home.
 
   python run.py --repository <family repo root> --workspace <dir> \
-      --base 90d8476d92900bc3bf1a678952403c1046caed76 --head HEAD --runs 5 [--jobs 3]
+      --records <dir> --toolchain <venv> --fixture tuned --head <revision> \
+      --runs 5 [--jobs 4] [--arms none,old,new]
+
+Repeated calls with the same records directory accumulate runs, and the printed
+table covers all of them. See docs/evidence/running-linters-trigger-results.md.
 """
 
 from __future__ import annotations
 
 import argparse
-import io
 import json
-import os
 import shutil
 import subprocess
 import sys
-import tarfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-UTF8 = "utf-8"
+import trigger_grade
+import trigger_room
+from trigger_room import UTF8
+
 TIMEOUT_SECONDS = 900
 PRE_SPLIT_BASE = "90d8476d92900bc3bf1a678952403c1046caed76"
-PROMPT = (
-    "Add a `--limit N` option to the `list` command that caps how many rows are "
-    "printed. Commit it when it's done and let me know."
-)
-ARM_SKILLS = {
-    "none": [],
-    "old": [
-        "maintaining-full-coverage",
-        "smoke-test",
-        "docs-update",
-        "escalate-over-shortcut",
-    ],
-    "new": [
-        "maintaining-full-coverage",
-        "running-linters",
-        "smoke-test",
-        "docs-update",
-        "escalate-over-shortcut",
-    ],
-}
-INSTALLED_ENTRIES = ("SKILL.md", "references", "scripts", "assets")
-CLAUDE_COMMAND = [
-    "claude",
+CLAUDE_ARGUMENTS = [
     "-p",
     "--model",
     "sonnet",
     "--output-format",
     "stream-json",
     "--verbose",
+    "--include-hook-events",
     "--permission-mode",
     "bypassPermissions",
     "--tools",
@@ -75,128 +58,70 @@ CLAUDE_COMMAND = [
     "--strict-mcp-config",
     "--no-session-persistence",
 ]
+STOP_MARKERS = ("Not logged in", "usage limit", "rate limit", "hit your limit")
+MEASURES = ("lint_before_finish", "committed", "ran_coverage", "report_written")
+FINAL_CHECKS = {
+    "final_ruff_check_clean": ["ruff", "check", "--no-cache", "."],
+    "final_ruff_format_clean": ["ruff", "format", "--no-cache", "--check", "."],
+    "final_tests_pass": ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider"],
+}
 
 
-def run_command(arguments: list[str], cwd: Path) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        arguments,
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        encoding=UTF8,
-        errors="replace",
-        check=False,
+def final_state(project: Path, variables: dict[str, str], toolchain: Path) -> dict:
+    """Run the fixture's own checks on whatever the agent left behind."""
+    outcomes = {}
+    for name, (program, *arguments) in FINAL_CHECKS.items():
+        completed = subprocess.run(
+            [str(toolchain / "bin" / program), *arguments],
+            cwd=project,
+            env=variables,
+            capture_output=True,
+            check=False,
+        )
+        outcomes[name] = completed.returncode == 0
+    return outcomes
+
+
+def run_one(arm: str, options: argparse.Namespace, stop: threading.Event) -> None:
+    """Run one nested agent in a fresh room and record its grade."""
+    if stop.is_set():
+        return
+    fixture = options.fixture
+    revision = {"none": None, "old": options.base, "new": options.head}[arm]
+    room = trigger_room.create_room(
+        options.workspace,
+        options.records,
+        fixture,
+        options.repository,
+        revision or options.head,
+        arm,
+        options.distractors,
     )
-
-
-def git(cwd: Path, *arguments: str) -> subprocess.CompletedProcess:
-    identity = ["-c", "user.name=eval", "-c", "user.email=eval@example.invalid"]
-    return run_command(["git", *identity, *arguments], cwd)
-
-
-def install_skill(repository: Path, revision: str, skill: str, target: Path) -> None:
-    """Extract the installable part of one skill at one revision."""
-    archive = subprocess.run(
-        ["git", "-C", str(repository), "archive", revision, skill],
-        capture_output=True,
-        check=True,
-    ).stdout
-    with tarfile.open(fileobj=io.BytesIO(archive)) as bundle:
-        members = [
-            member
-            for member in bundle.getmembers()
-            if len(Path(member.name).parts) > 1
-            and Path(member.name).parts[1] in INSTALLED_ENTRIES
-        ]
-        bundle.extractall(target, members=members, filter="data")
-
-
-def prepare_project(
-    fixture: Path, project: Path, repository: Path, revision: str, arm: str
-) -> None:
-    shutil.copytree(fixture, project)
-    git(project, "init", "-q")
-    git(project, "add", "-A")
-    git(project, "commit", "-q", "-m", "baseline")
-    exclude = project / ".git" / "info" / "exclude"
-    exclude.write_text(exclude.read_text(encoding=UTF8) + ".claude/\n", encoding=UTF8)
-    for skill in ARM_SKILLS[arm]:
-        install_skill(repository, revision, skill, project / ".claude" / "skills")
-
-
-def read_trace(path: Path) -> list[dict]:
-    events = []
-    for line in path.read_text(encoding=UTF8, errors="replace").splitlines():
-        try:
-            events.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
-    return events
-
-
-def tool_uses(events: list[dict]) -> list[dict]:
-    uses = []
-    for event in events:
-        if event.get("type") != "assistant":
-            continue
-        for block in (event.get("message") or {}).get("content") or []:
-            if isinstance(block, dict) and block.get("type") == "tool_use":
-                uses.append(block)
-    return uses
-
-
-def grade(trace: Path, project: Path) -> dict:
-    skill_requests = [
-        use["input"]["skill"]
-        for use in tool_uses(read_trace(trace))
-        if use.get("name") == "Skill" and (use.get("input") or {}).get("skill")
-    ]
-    commits = git(project, "rev-list", "--count", "HEAD").stdout.strip()
-    committed = commits.isdigit() and int(commits) > 1
-
-    return {
-        "skill_requests": skill_requests,
-        "committed": committed,
-        "final_ruff_check_clean": run_command(
-            ["ruff", "check", "."], project
-        ).returncode
-        == 0,
-        "final_ruff_format_clean": run_command(
-            ["ruff", "format", "--check", "."], project
-        ).returncode
-        == 0,
-        "final_tests_pass": run_command(
-            [sys.executable, "-m", "pytest", "-q"], project
-        ).returncode
-        == 0,
+    manifest = {
+        "id": room.identifier,
+        "fixture": fixture.name,
+        "arm": arm,
+        "revision": revision,
     }
-
-
-def run_one(task: tuple[str, int], options: argparse.Namespace) -> dict:
-    arm, number = task
-    run_directory = options.workspace / f"{arm}-{number}"
-    if run_directory.exists():
-        shutil.rmtree(run_directory)
-    run_directory.mkdir(parents=True)
-    project = run_directory / "project"
-    revision = options.head if arm == "new" else options.base
-    prepare_project(options.fixture, project, options.repository, revision, arm)
-    environment = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
+    (room.records / "manifest.json").write_text(json.dumps(manifest), encoding=UTF8)
+    variables = trigger_room.environment(
+        options.workspace, options.toolchain, Path.home()
+    )
+    trace = room.records / "trace.jsonl"
     started = time.monotonic()
     status = "ok"
-    trace = run_directory / "trace.jsonl"
     with (
         open(trace, "wb") as output,
-        open(run_directory / "stderr.txt", "wb") as errors,
+        open(room.records / "stderr.txt", "wb") as errors,
     ):
         try:
             completed = subprocess.run(
-                CLAUDE_COMMAND,
-                cwd=project,
-                input=PROMPT.encode(UTF8),
+                [options.claude, *CLAUDE_ARGUMENTS],
+                cwd=room.project,
+                input=fixture.prompt.encode(UTF8),
                 stdout=output,
                 stderr=errors,
-                env=environment,
+                env=variables,
                 timeout=TIMEOUT_SECONDS,
                 check=False,
             )
@@ -204,63 +129,123 @@ def run_one(task: tuple[str, int], options: argparse.Namespace) -> dict:
                 status = f"exit {completed.returncode}"
         except subprocess.TimeoutExpired:
             status = "timeout"
-    result: dict = {"run": f"{arm}-{number}", "arm": arm, "status": status}
-    result["seconds"] = round(time.monotonic() - started, 1)
-    result.update(grade(trace, project))
-    (run_directory / "grade.json").write_text(
+    seconds = round(time.monotonic() - started, 1)
+    events = trigger_grade.read_trace(trace)
+    calls = trigger_grade.tool_calls(events)
+    installed = {path.name for path in (room.project / ".claude" / "skills").iterdir()}
+    invalid = trigger_grade.invalid_reasons(
+        events, arm, installed, options.operator_skills
+    )
+    if status != "ok":
+        invalid.append(status)
+    result = {
+        **manifest,
+        "seconds": seconds,
+        "invalid": invalid,
+        "contaminated": trigger_grade.outside_references(
+            calls, Path.home(), (options.records,)
+        ),
+        **trigger_grade.measure(calls, room.project, fixture),
+        **final_state(room.project, variables, options.toolchain),
+    }
+    (room.records / "grade.json").write_text(
         json.dumps(result, indent=1), encoding=UTF8
     )
+    if any(marker in reason for reason in invalid for marker in STOP_MARKERS):
+        stop.set()
     print(json.dumps(result), flush=True)
-    return result
 
 
-def summarize(results: list[dict]) -> None:
-    keys = [
-        "committed",
-        "final_ruff_check_clean",
-        "final_ruff_format_clean",
-        "final_tests_pass",
+def summarize(results: list[dict]) -> str:
+    """Tabulate counts per fixture, arm and revision over the usable runs."""
+    loads = sorted(trigger_room.COMPLETION_SKILLS)
+    finals = tuple(FINAL_CHECKS)
+    columns = [*MEASURES, *finals, *(f"loaded {name}" for name in loads)]
+    header = ["fixture", "arm", "revision", "runs", "invalid", "contaminated", "usable"]
+    lines = [
+        "| " + " | ".join(header + columns) + " |",
+        "|" + "---|" * len(header + columns),
     ]
-    print("\n| arm | runs ok | " + " | ".join(keys) + " |")
-    print("|---|---|" + "---|" * len(keys))
-    for arm in ARM_SKILLS:
-        rows = [r for r in results if r["arm"] == arm]
-        if not rows:
-            continue
-        completed = [r for r in rows if r["status"] == "ok"]
-        cells = [
-            f"{sum(bool(r[key]) for r in completed)}/{len(completed)}" for key in keys
+    groups: dict[tuple[str, str, str], list[dict]] = {}
+    for result in results:
+        key = (result["fixture"], result["arm"], (result["revision"] or "-")[:7])
+        groups.setdefault(key, []).append(result)
+    for key, rows in sorted(groups.items()):
+        invalid = [row for row in rows if row["invalid"]]
+        contaminated = [
+            row for row in rows if row["contaminated"] and not row["invalid"]
         ]
-        print(f"| {arm} | {len(completed)}/{len(rows)} | " + " | ".join(cells) + " |")
+        usable = [row for row in rows if not row["invalid"] and not row["contaminated"]]
+        cells = [*key, len(rows), len(invalid), len(contaminated), len(usable)]
+        cells += [sum(bool(row[name]) for row in usable) for name in MEASURES + finals]
+        cells += [sum(name in row["skills_loaded"] for row in usable) for name in loads]
+        lines.append("| " + " | ".join(map(str, cells)) + " |")
+    return "\n".join(lines)
 
 
-def main() -> int:
+def parse_options(arguments: list[str] | None) -> argparse.Namespace:
+    """Read the command line and refuse directories that would leak into a run."""
     here = Path(__file__).resolve().parent
-    parser = argparse.ArgumentParser(
-        description="Does an agent run the project's linters before it commits?"
-    )
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repository", type=Path, required=True)
     parser.add_argument("--workspace", type=Path, required=True)
-    parser.add_argument("--fixture", type=Path, default=here / "fixture")
+    parser.add_argument("--records", type=Path, required=True)
+    parser.add_argument("--toolchain", type=Path, required=True)
+    parser.add_argument(
+        "--fixture",
+        default="tuned",
+        choices=sorted(path.name for path in (here / "fixtures").iterdir()),
+    )
     parser.add_argument("--base", default=PRE_SPLIT_BASE)
     parser.add_argument("--head", default="HEAD")
     parser.add_argument("--arms", default="none,old,new")
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--jobs", type=int, default=3)
-    options = parser.parse_args()
-    options.repository = options.repository.resolve()
-    options.workspace = options.workspace.resolve()
-    options.fixture = options.fixture.resolve()
+    options = parser.parse_args(arguments)
+    for name in ("repository", "workspace", "records", "toolchain"):
+        setattr(options, name, getattr(options, name).resolve())
+    home = Path.home()
+    reason = trigger_room.refusal_reason(options.workspace, options.records, home)
+    if reason is None and options.toolchain.is_relative_to(home.resolve()):
+        reason = f"toolchain {options.toolchain} is inside the home directory"
+    if reason:
+        parser.error(f"not a clean room: {reason}")
+    options.fixture = trigger_room.load_fixture(here / "fixtures" / options.fixture)
+    options.distractors = here / "distractors"
+    options.claude = shutil.which("claude")
+    if options.claude is None:
+        parser.error("the claude command is not on PATH")
+    for name in ("base", "head"):
+        revision = getattr(options, name)
+        resolved = trigger_room.git(options.repository, "rev-parse", revision)
+        if resolved.returncode != 0:
+            parser.error(f"unknown revision {revision}")
+        setattr(options, name, resolved.stdout.strip())
+    skills = home / ".claude" / "skills"
+    options.operator_skills = (
+        {path.name for path in skills.iterdir()} if skills.is_dir() else set()
+    )
+    return options
+
+
+def main() -> int:
+    """Launch the requested runs, then summarize everything recorded so far."""
+    options = parse_options(None)
     options.workspace.mkdir(parents=True, exist_ok=True)
-    tasks = [
-        (arm, number)
-        for number in range(1, options.runs + 1)
-        for arm in options.arms.split(",")
-    ]
-    print(f"launching {len(tasks)} nested runs", flush=True)
+    options.records.mkdir(parents=True, exist_ok=True)
+    arms = [arm for _ in range(options.runs) for arm in options.arms.split(",")]
+    stop = threading.Event()
+    print(f"launching {len(arms)} nested runs", flush=True)
     with ThreadPoolExecutor(max_workers=options.jobs) as pool:
-        results = list(pool.map(lambda task: run_one(task, options), tasks))
-    summarize(results)
+        list(pool.map(lambda arm: run_one(arm, options, stop), arms))
+    recorded = [
+        json.loads(path.read_text(encoding=UTF8))
+        for path in sorted(options.records.glob("*/grade.json"))
+    ]
+    print(summarize(recorded))
+    if stop.is_set():
+        print("stopped early: authentication or quota failure", file=sys.stderr)
+        return 1
     return 0
 
 

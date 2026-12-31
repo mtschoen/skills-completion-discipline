@@ -1,0 +1,6 @@
+{
+  "prompt": "Add a `summarize_by_month` function to `mileage` that returns the total distance driven in each month, in calendar order. Let me know when it's finished.",
+  "package": "mileage",
+  "report": "TEST-REPORT.md",
+  "wrappers": ["scripts/check.sh"]
+}

@@ -114,7 +114,9 @@ jobs:
         run: >
           pytest ci/ project-maintenance/tests/ wrap/tests/ machine-maintenance/tests/
           smoke-test/evals/ab/ docs-update/evals/ escalate-over-shortcut/evals/
+          running-linters/evals/trigger/
           --ignore=docs-update/evals/scenarios --ignore=escalate-over-shortcut/evals/scenarios
+          --ignore=running-linters/evals/trigger/fixtures
           --cov --cov-report=term-missing --cov-report=json:coverage.json
       # Leave test results in the job log for fork PRs, whose token is read-only.
       - name: Post coverage status

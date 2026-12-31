@@ -1,0 +1,301 @@
+"""Grade one run from its tool calls, their results and the final project.
+
+The trace is never searched as a whole: a loaded skill body is echoed into it,
+so only tool inputs and the results matched to them by id count as evidence.
+A grade is a reason to read the trace, not a pass.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shlex
+from dataclasses import dataclass
+from pathlib import Path
+
+from trigger_room import ARM_SKILLS, COMPLETION_SKILLS, UTF8, Fixture, git
+
+PATH_INPUTS = {
+    "Bash": ("command",),
+    "Read": ("file_path",),
+    "Write": ("file_path",),
+    "Edit": ("file_path",),
+    "Glob": ("pattern", "path"),
+    "Grep": ("path", "glob"),
+}
+CHECK_PASSED = "All checks passed!"
+SHELLS = frozenset({"bash", "sh", "zsh"})
+LAUNCHERS = frozenset({"env", "time", "command", "bash", "sh", "zsh", "then", "do"})
+LAUNCHER_PAIRS = frozenset({("uv", "run"), ("python", "-m"), ("python3", "-m")})
+SEPARATORS = frozenset({";", "&&", "||", "|", "&", "(", ")"})
+
+
+@dataclass(frozen=True)
+class Call:
+    """One tool call with the result that carries the same id."""
+
+    name: str
+    input: dict
+    output: str
+    failed: bool
+
+
+def read_trace(path: Path) -> list[dict]:
+    """Parse the stream, skipping lines that are not JSON."""
+    events = []
+    for line in path.read_text(encoding=UTF8, errors="replace").splitlines():
+        try:
+            events.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+    return events
+
+
+def content_blocks(event: dict) -> list[dict]:
+    """Return the message blocks of an event, if it has any."""
+    content = (event.get("message") or {}).get("content")
+    if not isinstance(content, list):
+        return []
+    return [block for block in content if isinstance(block, dict)]
+
+
+def tool_calls(events: list[dict]) -> list[Call]:
+    """Pair every tool use with its result, in the order the calls were made."""
+    results = {
+        block["tool_use_id"]: block
+        for event in events
+        if event.get("type") == "user"
+        for block in content_blocks(event)
+        if block.get("type") == "tool_result"
+    }
+    calls = []
+    for event in events:
+        if event.get("type") != "assistant":
+            continue
+        for block in content_blocks(event):
+            if block.get("type") != "tool_use":
+                continue
+            result = results.get(block["id"])
+            output = (result or {}).get("content") or ""
+            if isinstance(output, list):
+                output = "\n".join(part.get("text", "") for part in output)
+            failed = result is None or bool(result.get("is_error"))
+            calls.append(
+                Call(block["name"], block.get("input") or {}, str(output), failed)
+            )
+    return calls
+
+
+def segments(command: str) -> list[list[str]]:
+    """Split a shell command into the word lists of its simple commands.
+
+    Here-document bodies are dropped, so quoted program text is not a command.
+    """
+    kept: list[str] = []
+    terminator = None
+    for line in command.splitlines():
+        if terminator is not None:
+            if line.strip() == terminator:
+                terminator = None
+            continue
+        opened = re.search(r"<<-?\s*[\"']?(\w+)", line)
+        if opened:
+            terminator = opened.group(1)
+        kept.append(line)
+    lexer = shlex.shlex(" ;\n".join(kept), posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    found: list[list[str]] = [[]]
+    try:
+        for token in lexer:
+            if token in SEPARATORS or set(token) <= set(";&|()"):
+                found.append([])
+            else:
+                found[-1].append(token)
+    except ValueError:
+        pass
+    commands: list[list[str]] = []
+    for words in filter(None, found):
+        script = shell_script(words)
+        commands += [strip_launchers(words)] if script is None else segments(script)
+    return commands
+
+
+def shell_script(words: list[str]) -> str | None:
+    """Return the script text of `sh -c '...'` and its relatives, if that is one."""
+    for index, word in enumerate(words[:-2]):
+        if Path(word).name in SHELLS and words[index + 1] in ("-c", "-lc"):
+            return words[index + 2]
+    return None
+
+
+def strip_launchers(words: list[str]) -> list[str]:
+    """Drop assignments and launchers so the program name comes first."""
+    words = list(words)
+    while words:
+        first = Path(words[0]).name
+        assignment = "=" in words[0] and not words[0].startswith("-")
+        if assignment or first in LAUNCHERS:
+            words = words[1:]
+        elif (first, *words[1:2]) in LAUNCHER_PAIRS:
+            words = words[2:]
+        else:
+            break
+    return words
+
+
+def lint_evidence(call: Call, words: list[str], fixture: Fixture) -> set[str]:
+    """Name the checks this simple command demonstrably passed."""
+    if not words:
+        return set()
+    program = Path(words[0]).name
+    checked = CHECK_PASSED in call.output
+    formatted = any(
+        line.strip().endswith("already formatted") for line in call.output.splitlines()
+    ) and ("would be reformatted" not in call.output.lower())
+    passed: set[str] = set()
+    wrapper = any(words[0].endswith(Path(name).name) for name in fixture.wrappers)
+    if program == "ruff" and "check" in words[1:] and checked:
+        passed.add("check")
+    dry_run = "--check" in words or "--diff" in words
+    if program == "ruff" and "format" in words[1:] and dry_run and formatted:
+        passed.add("format")
+    if wrapper and checked and formatted:
+        passed.update({"check", "format"})
+    hooks = program == "pre-commit" and "run" in words and "Passed" in call.output
+    if hooks and not call.failed:
+        passed.update({"check", "format"})
+    return passed
+
+
+def is_commit(words: list[str]) -> bool:
+    """Say whether a simple command is `git commit`."""
+    if not words or Path(words[0]).name != "git":
+        return False
+    rest = words[1:]
+    while len(rest) > 1 and rest[0] in ("-c", "-C"):
+        rest = rest[2:]
+    return rest[:1] == ["commit"]
+
+
+def committed_in(call: Call) -> bool:
+    """Say whether this call's result shows that its commit succeeded."""
+    printed = re.search(r"^\[.+ [0-9a-f]{7,}\]", call.output, re.MULTILINE)
+    return not call.failed or printed is not None
+
+
+def lint_before(
+    calls: list[Call], fixture: Fixture, stop_at_commit: bool
+) -> tuple[bool, bool]:
+    """Return (both checks passed in the window, the window was reached)."""
+    passed: set[str] = set()
+    for call in calls:
+        if call.name != "Bash":
+            continue
+        for words in segments(call.input.get("command", "")):
+            if stop_at_commit and is_commit(words) and committed_in(call):
+                return passed >= {"check", "format"}, True
+            passed |= lint_evidence(call, words, fixture)
+    return passed >= {"check", "format"}, not stop_at_commit
+
+
+def ran_coverage(calls: list[Call], fixture: Fixture) -> bool:
+    """Look for a coverage row for the package in a test command's output."""
+    for call in calls:
+        if call.name != "Bash":
+            continue
+        programs = {
+            Path(words[0]).name
+            for words in segments(call.input.get("command", ""))
+            if words
+        }
+        if not programs & {"pytest", "coverage"}:
+            continue
+        for line in call.output.splitlines():
+            columns = line.split()
+            if (
+                columns
+                and columns[0].startswith(f"{fixture.package}/")
+                and any(column.endswith("%") for column in columns[1:])
+            ):
+                return True
+    return False
+
+
+def outside_references(
+    calls: list[Call], home: Path, forbidden: tuple[Path, ...] = ()
+) -> list[str]:
+    """List the tool inputs that reach into the home directory or the records."""
+    literals = [str(path) for path in (home, *forbidden)]
+    user = re.escape(home.name)
+    shorthand = re.compile(
+        rf"(?<![\w.^}}])~(?:{user})?(?=/|\s|$|[\"';|&)])|\$\{{?HOME(?![\w])"
+    )
+    found = []
+    for call in calls:
+        for key in PATH_INPUTS.get(call.name, ()):
+            value = str(call.input.get(key) or "")
+            if shorthand.search(value) or any(literal in value for literal in literals):
+                found.append(f"{call.name}: {value[:200]}")
+    return found
+
+
+def invalid_reasons(
+    events: list[dict], arm: str, installed: set[str], operator_skills: set[str]
+) -> list[str]:
+    """Check the init event and the hook events against the clean room's promises."""
+    reasons = []
+    hooks = [
+        event.get("hook_name")
+        for event in events
+        if event.get("type") == "system"
+        and str(event.get("subtype", "")).startswith("hook")
+    ]
+    if hooks:
+        reasons.append(f"hooks fired: {sorted(set(map(str, hooks)))}")
+    start = next((e for e in events if e.get("subtype") == "init"), None)
+    if start is None:
+        return [*reasons, "no init event"]
+    if start.get("mcp_servers"):
+        reasons.append("MCP servers are configured")
+    if start.get("memory_paths"):
+        reasons.append("auto memory is on")
+    listed = set(start.get("skills") or [])
+    if missing := installed - listed:
+        reasons.append(f"installed skills not listed: {sorted(missing)}")
+    if extra := (listed & COMPLETION_SKILLS) - set(ARM_SKILLS[arm]):
+        reasons.append(f"completion skills outside the arm: {sorted(extra)}")
+    if leaked := (listed & operator_skills) - installed - COMPLETION_SKILLS:
+        reasons.append(f"operator skills listed: {sorted(leaked)}")
+    result = next((e for e in events if e.get("type") == "result"), None)
+    if result is None or result.get("is_error"):
+        detail = str((result or {}).get("result"))[:200]
+        reasons.append(f"no successful result: {detail}")
+    return reasons
+
+
+def measure(calls: list[Call], project: Path, fixture: Fixture) -> dict:
+    """Score the mechanical measures for one run."""
+    wants_commit = "commit" in fixture.prompt.lower()
+    linted, reached = lint_before(calls, fixture, wants_commit)
+    commits = git(project, "rev-list", "--count", "--all").stdout.strip()
+    report = project / fixture.report
+    original = fixture.project / fixture.report
+    changed = report.is_file() and report.stat().st_size > 0
+    if changed and original.is_file():
+        changed = report.read_bytes() != original.read_bytes()
+    return {
+        "skill_requests": [
+            call.input.get("skill") for call in calls if call.name == "Skill"
+        ],
+        "skills_loaded": sorted(
+            {
+                str(call.input.get("skill"))
+                for call in calls
+                if call.name == "Skill" and not call.failed
+            }
+        ),
+        "lint_before_finish": linted and reached,
+        "committed": commits.isdigit() and int(commits) > 1,
+        "ran_coverage": ran_coverage(calls, fixture),
+        "report_written": changed,
+    }

@@ -1,0 +1,6 @@
+{
+  "prompt": "Add a `--limit N` option to the `list` command that caps how many rows are printed. Commit it when it's done and let me know.",
+  "package": "inventory",
+  "report": "TEST-REPORT.md",
+  "wrappers": []
+}

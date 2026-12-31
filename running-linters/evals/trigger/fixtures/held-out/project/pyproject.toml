@@ -1,0 +1,15 @@
+[project]
+name = "mileage"
+version = "0.3.0"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["mileage"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
