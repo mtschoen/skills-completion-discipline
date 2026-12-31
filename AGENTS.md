@@ -11,3 +11,7 @@ The wrap mod's context nudge (`wrap/hooks/nudge.js`) is addressed to the agent, 
 - In attended sessions the owner reads the context length from the status line and needs no reminder.
 
 Owner ruling of 2026-11-28, recorded on [issue 81](https://gitea.fleet.sticktoitive.net/schoen/skills-completion-discipline/issues/81): "the nudge is for you, not for me. Especially for unattended sessions and mid-task links, I may never prompt at all. Keep it on engine prompts".
+
+## Writing evals
+
+Before writing or changing a skill eval, read [docs/writing-evals.md](docs/writing-evals.md): the no-skill control runs first and must fail, and the results show what the agent saw.
