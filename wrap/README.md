@@ -8,6 +8,8 @@ A skill that runs the session-closing ritual: externalizes ephemeral working mem
 
 Wrap has two equally-mandatory jobs: **externalize** what the agent knows but no file records yet, and **leave no mess behind** in any repo the session touched. The framing is *"externalize what's about to be destroyed, then clean up."*
 
+Cleanup includes the session's own scratchpad (the harness's per-session temporary directory): wrap copies anything cited out of it, deletes the rest except unpushed or dirty git checkouts, and reports the freed size. `--fast` reports it as deferred cleanup instead.
+
 Non-goals, all deliberate:
 
 - **Never auto-runs.** Not from a `SessionEnd` hook, not from a `Stop` hook, not invoked by another skill. The user asks or it doesn't run.

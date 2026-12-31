@@ -12,6 +12,7 @@ The "interactive default" column is what an unmappable answer resolves to in a n
 | 1 - scope | confirm repo list; default the detected list | use the detected list (recall + dirty-scan) as-is |
 | 2a - session memory | numbered list; default **save all** | write every drafted item automatically |
 | 2b - background processes | approve batch | harvest each one's output into memory first, then terminate |
+| 2c - session scratchpad | no question: rescue cited files, then delete the rest | size it and copy cited files to durable paths; **delete nothing**; report it as deferred cleanup |
 | 3a - per-repo memory | (folded into Phase 3 batch) | write every drafted item automatically |
 | 3b - plans sweep | skip / keep if the batch includes an archive or deletion | extract loose threads to memory; **leave every plan file in place**; list would-be archives in the summary |
 | 3c - hygiene | skip / keep if the batch includes a destructive action | extract loose threads to memory; **delete nothing** (junk default is keep anyway); list findings in the summary |
