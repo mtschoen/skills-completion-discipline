@@ -74,6 +74,11 @@ jobs:
         run: |
           ruff check evals/ab/
           ruff format --check evals/ab/
+      - name: running-linters
+        working-directory: running-linters
+        run: |
+          ruff check evals/
+          ruff format --check evals/
 
   coverage:
     runs-on: ubuntu-latest

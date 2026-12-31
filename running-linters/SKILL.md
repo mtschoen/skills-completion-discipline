@@ -11,6 +11,8 @@ Use when the user mentions lint, linters, static analysis, analyzers, type check
 
 "Linter" below means every static check: linters, analyzers, type checkers and format checks.
 
+**This skill is one step of four, not the whole completion check.** When production code changed, also load and follow `maintaining-full-coverage` (tests and coverage, before this step), then `smoke-test` and `docs-update` (after it). A clean lint run satisfies none of them.
+
 ## Overview
 
 **Core principle:** Before handing work over, run every static check CI runs on your change, the way CI runs it, and prove each one actually ran. A finding is real (fix it, ideally by restructuring) or a genuine false positive (report it; suppress per case only with explicit human approval).
