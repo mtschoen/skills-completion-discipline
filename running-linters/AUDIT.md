@@ -15,7 +15,7 @@ When editing this skill, verify that a scenario exists for each section. Every s
 - [x] A clean result that is not one - engine at its timeout (no-guidance control already complies when shown the elapsed time; table kept as reference)
 - [x] Rerun after later edits (no-guidance control already complies; rule kept short)
 - [x] Run the way CI does - repository wrapper or pinned version over a global install
-- [x] Description triggers, and sibling skills still load beside it (`evals/trigger`, see `docs/evidence/running-linters-trigger-results.md`)
+- [ ] Description triggers, and sibling skills still load beside it (`evals/trigger` ran, but not as a clean room: operator instructions in context and the skill name in the working directory in every run; see Validity in `docs/evidence/running-linters-trigger-results.md`. Open until a clean-room rerun)
 - [ ] No workspace-wide auto-fixer
 - [ ] A check that could not run is reported as not run
 - [x] `references/tool-traps.md` - sandbox and `roslynator` sections retrieved and applied (L4); `inspectcode` namespace section has no scenario yet
@@ -36,6 +36,6 @@ Scenarios 12 to 16 were written and run against `maintaining-full-coverage` when
 | L3: Edits after the lint run | Rerun after a smoke-test fix and documentation edits |
 | L4: Sandboxed C# lint, unpinned scanner, pattern false positive | Sandbox move, pinned version, CI config as the list, approval before suppression, tool-traps retrieval |
 
-## Coverage: 13/15 sections covered
+## Coverage: 12/15 sections covered
 
-The two open rows are new with this skill and have no scenario yet.
+Two open rows are new with this skill and have no scenario yet. The description-triggers row has a scenario whose only run was contaminated.
