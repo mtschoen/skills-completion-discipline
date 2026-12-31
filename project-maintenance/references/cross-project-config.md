@@ -154,34 +154,39 @@ Most harnesses split config into two files. For example, Claude Code does this:
   (each approved command becomes an `allow` entry), so a tracked copy churns on
   every run and can smuggle in an over-broad grant like `PowerShell(curl *)`.
 
-The convention ignores the whole `.claude/` tree and re-includes only the shared
-settings, so any local file (settings.local.json, state, scratch) is
-auto-ignored:
+Apply the baseline allowlist to each configured directory (`.agents/`,
+`.claude/`, `.gemini/`): `<dir>/*` ignores its direct children, and
+`!<dir>/settings.json` re-includes shared settings. Use `<dir>/*`, rather than
+`<dir>/`, because Git cannot re-include a file inside an ignored directory.
+Add explicit exceptions after the baseline for intended shared instruction and
+note paths. For example:
 
 ```gitignore
-.claude/*
-!.claude/settings.json
+.agents/*
+!.agents/settings.json
+!.agents/AGENTS.md
+!.agents/notes/
 ```
 
-Two distinct findings draw from this section, using Claude Code as an example:
+`.agents/*` matches only direct children, so re-including `notes/` makes new
+files at any depth under it visible to `git status` and addable with plain
+`git add`, while `settings.local.json` and stray local files stay ignored.
+
+Evaluate the two findings independently for each directory:
 
 - **`agents_settings_local_tracked`** (high, `recommendation: untrack`) -
-  `.claude/settings.local.json` is tracked. The fix is **`git rm --cached
-  .claude/settings.local.json`** then commit; the working copy stays on disk and
-  is caught by the ignore rule going forward. `action_on_approval` is exactly
-  that `git rm --cached` (do **not** delete the working file). Critically, a
-  `.gitignore` rule added *after* the file was committed does NOT retroactively
-  untrack it - git keeps tracking an already-tracked path regardless of a later
-  ignore rule, so "the ignore line exists" does not clear this finding. The only
-  fix is to untrack.
+  `<dir>/settings.local.json` is tracked. The fix is `git rm --cached <path>`
+  then commit. That keeps the working file on disk; adding an ignore rule does
+  not untrack an already-tracked file.
 - **`missing_agents_settings_ignore`** (low, `recommendation:
-  setup:agents_ignore`) - the repo tracks `.claude/settings.json` (so it is
-  Claude-configured) but `.gitignore` lacks the two-line convention above. Draft
-  is to append those two lines. Tolerate leading slashes (`/.claude/*`,
-  `!/.claude/settings.json`). Note: a repo may also *intentionally* track other
-  `.claude/` files (CLAUDE.md, AISLOP.md, notes/) as force-added-despite-ignore;
-  that is fine and this check does not flag it - it only validates the gitignore
-  shape, never the other tracked files.
+  setup:agents_ignore`) - `<dir>/settings.json` is tracked and `.gitignore`
+  lacks the baseline pair for that directory. Tolerate leading slashes
+  (`/.claude/*`, `!/.claude/settings.json`). The check looks for the pair;
+  other tracked files are not flagged. Draft the pair plus exceptions for any
+  intended shared paths the repo tracks or plans to add. Previously force-added
+  files stay tracked, but relying on `git add -f` leaves new files hidden.
+  Keep `.claude/AISLOP.md` and `.claude/CLAUDE.md` ignored when
+  `aislop hook install claude --project` generates them.
 
 ---
 
