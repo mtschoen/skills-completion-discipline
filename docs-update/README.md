@@ -10,11 +10,13 @@ docs-update is the second step in the completion ritual, sequenced right after s
 tests and coverage (maintaining-full-coverage) -> linters and analyzers (running-linters) -> smoke-test (may conclude N/A for prose-only changes) -> docs-update -> declare done / commit
 ```
 
-It fires once, after the change is verified working and no further edits are planned. It does not fire per-edit mid-work - updating docs before the change settles is wasted effort.
+It fires once, after the change is verified working and no further implementation edits are planned. It does not fire per-edit mid-work - updating docs before the change settles is wasted effort.
+
+For prose and comments that do not feed builds, source checks, or runtime output, rerun only the applicable doc checks; prior smoke evidence still stands. For runtime-facing edits (help text, tooltips, scripts, executable examples, or source docs consumed by builds, lint, doctests, or runtime output), rerun the affected project gates and smoke verification on the final artifact before handoff.
 
 ## What it checks
 
-Four surfaces:
+Five surfaces:
 
 | Surface | What drifts |
 |---------|-------------|
@@ -22,6 +24,7 @@ Four surfaces:
 | AGENTS.md | Build / test commands, conventions, architecture pointers |
 | Other in-repo docs | `docs/`, ARCHITECTURE.md, CHANGELOG, API reference |
 | Inline doc comments | Docstrings, XML doc, module headers next to changed code |
+| Runtime-facing docs and scripts | CLI help text, tooltips, helper/install scripts, executable examples |
 
 Only statements the change made false or incomplete get updated - no style passes, no gratuitous rewrites.
 
