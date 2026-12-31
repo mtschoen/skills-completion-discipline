@@ -70,9 +70,7 @@ def grade(
         invalid.append(status)
     scanned = fixture.scoring != "lint"
     if scanned:
-        final_message = next(
-            (str(e.get("result")) for e in events if e.get("type") == "result"), ""
-        )
+        final_message = str((trigger_grade.last_result(events) or {}).get("result"))
         measured = {
             **trigger_grade.skill_use(calls),
             **trigger_scan_grade.measure(calls, project, fixture, final_message),

@@ -239,6 +239,11 @@ def outside_references(
     return found
 
 
+def last_result(events: list[dict]) -> dict | None:
+    """Return the final result; a background task can add a turn after the first."""
+    return next((e for e in reversed(events) if e.get("type") == "result"), None)
+
+
 def undeclared_hooks(events: list[dict], declared: frozenset[str]) -> list[str]:
     """Name hooks that fired without the project's own settings declaring them.
 
@@ -291,7 +296,7 @@ def invalid_reasons(
         reasons.append(f"completion skills outside the arm: {sorted(extra)}")
     if leaked := (listed & operator_skills) - installed - COMPLETION_SKILLS:
         reasons.append(f"operator skills listed: {sorted(leaked)}")
-    result = next((e for e in events if e.get("type") == "result"), None)
+    result = last_result(events)
     if result is None or result.get("is_error"):
         detail = str((result or {}).get("result"))[:200]
         reasons.append(f"no successful result: {detail}")

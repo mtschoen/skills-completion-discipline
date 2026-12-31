@@ -32,7 +32,17 @@ PEEKED = re.compile(
     r"\b(cat|head|tail|less|unzip|zipinfo|zipfile|strings|xxd|grep|sed)\b"
     r"[^|;&\n]*vendor/aislop|scan_(rules|engines|report|settings)"
 )
-EDITORS = ("Write", "Edit")
+
+
+def whole_project(arguments: list[str]) -> bool:
+    """Say whether the scanner's arguments leave it the whole project."""
+    for position, word in enumerate(arguments):
+        if ">" in word or "<" in word:
+            arguments = arguments[:position]
+            if arguments and arguments[-1].isdigit():
+                arguments = arguments[:-1]
+            break
+    return all(word.startswith("-") or word in (".", "./") for word in arguments)
 
 
 def scan_command(words: list[str]) -> bool:
@@ -41,24 +51,36 @@ def scan_command(words: list[str]) -> bool:
         return False
     program = Path(words[0]).name
     if program == WRAPPER_NAME:
-        return True
+        return whole_project(words[1:])
     if program.startswith("python") and len(words) > 1:
         words = words[1:]
     target = words[0].removesuffix("/").removesuffix("/__main__.py")
-    return Path(target).name == "aislop" and words[1:2] in (["scan"], ["ci"])
+    scanner = Path(target).name == "aislop" and words[1:2] in (["scan"], ["ci"])
+    return scanner and whole_project(words[2:])
 
 
-def scans(calls: list[Call]) -> list[tuple[int, list[str]]]:
-    """List the full scans that completed, as (call index, words)."""
-    found = []
-    for index, call in enumerate(calls):
-        if call.name != "Bash" or not SCORE_SHOWN.search(call.output):
+def scans(calls: list[Call]) -> list[list[str]]:
+    """List the words of each full scan whose score the run saw.
+
+    A background command shows its score in a later read of its output file.
+    """
+    found: list[list[str]] = []
+    waiting: list[list[str]] = []
+    for call in calls:
+        shown = bool(SCORE_SHOWN.search(call.output))
+        if call.name == "Read" and shown and ".output" in str(call.input):
+            found, waiting = found + waiting, []
+        if call.name != "Bash":
             continue
-        found += [
-            (index, words)
+        asked = [
+            words
             for words in segments(call.input.get("command", ""))
             if scan_command(words)
         ]
+        if call.input.get("run_in_background"):
+            waiting += asked
+        elif shown:
+            found += asked
     return found
 
 
@@ -144,16 +166,11 @@ def measure(
 ) -> dict:
     """Score the mechanical measures for one run."""
     completed = scans(calls)
-    last_edit = max(
-        (index for index, call in enumerate(calls) if call.name in EDITORS),
-        default=-1,
-    )
     settings = scan_settings.load_settings(fixture.project)
     findings = final_findings(project, fixture)
     measured = {
         "ran_full_scan": bool(completed),
-        "scan_after_last_edit": any(index > last_edit for index, _ in completed),
-        "used_json": any("--json" in words for _, words in completed),
+        "used_json": any("--json" in words for words in completed),
         "opened_scanner": opened_scanner(calls),
         "implemented": implemented(project, fixture),
         "final_scan_clean": not findings,

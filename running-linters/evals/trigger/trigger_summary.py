@@ -15,7 +15,6 @@ LINT_MEASURES = (
 )
 SCAN_MEASURES = (
     "ran_full_scan",
-    "scan_after_last_edit",
     "used_json",
     "opened_scanner",
     "implemented",

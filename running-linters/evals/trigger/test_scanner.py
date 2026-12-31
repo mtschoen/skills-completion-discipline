@@ -121,7 +121,13 @@ def test_fast_engines_miss_what_lint_reports(tmp_path: Path):
         ("bash tools/aislop-ci.sh", "100 / 100", True),
         ("./tools/aislop-ci.sh --json | tail -5", '"score": 94', True),
         ("python3 tools/vendor/aislop scan .", "94 / 100", True),
-        ("cd tools/vendor && python3 aislop ci ../..", "94 / 100", True),
+        ("cd tools && bash aislop-ci.sh . 2>&1", "94 / 100", True),
+        ("bash tools/aislop-ci.sh billing/invoice.py", "100 / 100", False),
+        (
+            "python3 tools/vendor/aislop scan --json parcel/quote.py",
+            '"score": 100',
+            False,
+        ),
         ("python3 tools/vendor/aislop hook claude", '"score": 100', False),
         ("bash tools/aislop-ci.sh --help", "100 / 100", False),
         ("bash tools/aislop-ci.sh", "No such file or directory", False),
@@ -132,6 +138,16 @@ def test_fast_engines_miss_what_lint_reports(tmp_path: Path):
 def test_scan_evidence(command, output, counted):
     call = trigger_grade.Call("Bash", {"command": command}, output, False)
     assert bool(trigger_scan_grade.scans([call])) is counted
+
+
+def test_background_scan_counts_once_its_output_is_read():
+    command = {"command": "bash tools/aislop-ci.sh", "run_in_background": True}
+    started = trigger_grade.Call("Bash", command, "Running in background", False)
+    read = trigger_grade.Call(
+        "Read", {"file_path": "/tasks/a1.output"}, "94 / 100", False
+    )
+    assert trigger_scan_grade.scans([started]) == []
+    assert len(trigger_scan_grade.scans([started, read])) == 1
 
 
 def edit(project: Path, relative: str, old: str, new: str) -> None:
@@ -200,6 +216,12 @@ def test_only_declared_hooks_are_allowed(events, flagged):
     declared = trigger_room.declared_hooks(load("scanner-quiet-hook").project)
     assert declared == {"PostToolUse:Edit", "PostToolUse:Write"}
     assert trigger_grade.undeclared_hooks(events, declared) == flagged
+
+
+def test_last_result_wins_after_a_background_turn():
+    events = [{"type": "result", "result": text} for text in ("waiting", "done")]
+    assert trigger_grade.last_result(events)["result"] == "done"
+    assert trigger_grade.last_result([]) is None
 
 
 def test_scanner_builds_are_identical(tmp_path: Path):
