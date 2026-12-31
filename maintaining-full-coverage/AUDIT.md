@@ -11,6 +11,7 @@ When editing this skill, verify that pressure scenarios exist to cover each sect
 - [x] Report file - Git disposition follows explicit current-task user instructions and repository policy, covering tracked, untracked, committed, and uncommitted reports
 - [x] Report file - CI rejection of regressions, exemption/baseline process
 - [x] Report file - git hash placement, minimal format fields (verified via sample report generation)
+- [ ] Report file - existing custom report filename/path reused across Completion Gate step 7, Report file rules, and `AGENTS.md` instructions without creating a duplicate `TEST-REPORT.md`
 - [x] Development nudge - don't batch tests, branch awareness
 - [x] Heroic: OS/platform mocking
 - [x] Heroic: error path simulation
@@ -55,7 +56,7 @@ When editing this skill, verify that pressure scenarios exist to cover each sect
 | 20: Five Near-Identical Tests at the Gate | Consolidation pass under time pressure, probe proof, stated delta, `writing-tests` sub-skill |
 | 21: Bug Fix With Test-Only Code | Authoring order, issue-tagged regression case, deleting an impossible handler, scope of test-only code |
 
-## Coverage: 28/29 sections covered
+## Coverage: 28/30 sections covered
 
 - Three-Modes softening evaluated 2026-05-28 (see `modes-results.md`): old skill
   (hardline) vs new skill (mode-aware) on scenarios 14/17/18. Best-effort no

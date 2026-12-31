@@ -9,7 +9,7 @@ description: "Use when test coverage, coverage gates, uncovered lines, coverage 
 
 Use when the user mentions coverage, 100% coverage, coverage gate, uncovered lines, coverage exclusions, test report, or `TEST-REPORT.md`; BEFORE declaring work done, summarizing what you built, or saying `'all passing/working/done'`; BEFORE committing or pushing; when completing any feature, bugfix, or refactor in a project that tracks test coverage; or when establishing coverage tracking. Applies whenever you wrote or changed production code, with no exceptions (Three Modes calibrates the bar for pre-existing debt). Linters, analyzers, type checkers and format checks are the `running-linters` skill's step, run alongside this gate.
 
-**Report contract:** `TEST-REPORT.md` is a single current factual snapshot: status, mode, git revision, test counts, coverage, lint findings, exclusions, and commands. Replace the previous snapshot; never append a session summary, implementation narrative, or handoff instructions (put change explanations in the PR body or commit message). Read the full skill before applying the gate, and follow explicit user instructions and repository policy for report generation and Git disposition.
+**Report contract:** The project's report file (`TEST-REPORT.md` by default, or the project's existing report file) is a single current factual snapshot: status, mode, git revision, test counts, coverage, lint findings, exclusions, and commands. Replace the previous snapshot; never append a session summary, implementation narrative, or handoff instructions (put change explanations in the PR body or commit message). Read the full skill before applying the gate, and follow explicit user instructions and repository policy for report generation and Git disposition.
 
 ## Overview
 
@@ -34,7 +34,7 @@ Pre-handoff sequence: tests and coverage (`maintaining-full-coverage`) -> linter
 
 ## Three Modes: what "the bar" means here
 
-Inspect existing `TEST-REPORT.md` (if any) plus a fresh coverage run first, then select the active mode. `running-linters` applies the same three bars to lint findings; one mode governs both in a given task.
+Inspect the project's existing report file (`TEST-REPORT.md` by default, or its existing custom report file/path, if any) plus a fresh coverage run first, then select the active mode. `running-linters` applies the same three bars to lint findings; one mode governs both in a given task.
 
 **1. Maintain - already clean.** Coverage is 100% (report + fresh run confirm). Hold the bar strictly: no coverage drop below 100%. The full gate and escalation ladder apply.
 
@@ -45,9 +45,9 @@ Inspect existing `TEST-REPORT.md` (if any) plus a fresh coverage run first, then
 - **Cover what you touch.** New and changed production code must be tested; the escalation ladder governs your own lines.
 - **Don't regress the pre-change baseline.** Coverage percentage must not fall versus the prior report or, when no prior report exists, a pre-change base measurement: run full coverage on the unmodified base revision (`HEAD` / merge-base) before editing and record its commit hash and figures; if edits are already in progress, measure the unmodified base without disturbing working changes (e.g., a clean temporary `git worktree`, removed afterward) or use exact coverage numbers from a CI run on that exact base commit. A post-edit snapshot alone never establishes non-regression.
 - **When the baseline cannot be established** (no clean base revision, inseparable pre-existing uncommitted changes with no prior report or base CI run, or the base revision fails to build/run coverage): still cover all touched production code, do not claim `Status: PASS` or "baseline held" from a post-edit snapshot alone, record the post-edit figures with `Status: FAIL` and `baseline unestablished (<reason>)`, and ask the human to accept the post-edit snapshot as the initial baseline (only explicit approval allows `PASS`), supply a baseline, or switch to `close-the-gap`.
-- **Surface pre-existing debt.** Record inherited uncovered code as the baseline in `TEST-REPORT.md` and flag them (suggest a cleanup task); never hide them or let them grow.
+- **Surface pre-existing debt.** Record inherited uncovered code as the baseline in the report file and flag them (suggest a cleanup task); never hide them or let them grow.
 
-**When ambiguous, ask.** If a dirty project leaves mode 2 vs. mode 3 unclear, ask one short question instead of defaulting to hardline or lax. Record the active mode and baseline in `TEST-REPORT.md`.
+**When ambiguous, ask.** If a dirty project leaves mode 2 vs. mode 3 unclear, ask one short question instead of defaulting to hardline or lax. Record the active mode and baseline in the report file.
 
 ## When to Use
 
@@ -65,7 +65,7 @@ Before declaring done or committing, run and gate on coverage in every language 
 BEFORE claiming completion:
 
 1. FIND the repo's coverage command. Check in order:
-   a. AGENTS.md - documented coverage commands
+   a. AGENTS.md - documented coverage commands (and report path, if specified)
    b. Scripts directory - run-coverage, coverage, or test scripts
    c. Project config - pyproject.toml [tool.coverage], package.json
       test scripts, coverlet / runsettings, CMake coverage presets
@@ -91,11 +91,16 @@ BEFORE claiming completion:
 6. CONSOLIDATE the tests this change added (the Consolidation Pass
    below). Meeting the bar is not the stopping point; meeting it at the
    lowest honest cost is. If the pass changed anything, repeat steps 3-5.
-7. WRITE or UPDATE `TEST-REPORT.md` at the repo root (format below),
-   including the Lint row from the `running-linters` step when any
-   linter is configured. The report is a REQUIRED artifact - current
-   git hash, test count, coverage numbers, per-tool findings.
-8. APPLY the repository's policy for `TEST-REPORT.md`. Check explicit user
+7. WRITE or UPDATE the project's report file (format below): if the
+   project already keeps a report under another filename/path (for
+   example, `QUALITY.md`, found via AGENTS.md, repo docs/CI, or existing
+   repo files), update that file in place instead of creating a second
+   report; default to `TEST-REPORT.md` at the repo root only when no
+   existing report file is present. Include the Lint row from the
+   `running-linters` step when any linter is configured. The report is a
+   REQUIRED artifact - current git hash, test count, coverage numbers,
+   per-tool findings.
+8. APPLY the repository's policy for the report file. Check explicit user
    instructions for the current task, then AGENTS.md, CI and
    repository documentation. This skill neither requires nor forbids staging
    or committing the report.
@@ -124,7 +129,7 @@ Gate step 6 runs in every mode once the bar is met, over tests added by this cha
 
 Prove nothing was lost via `writing-tests` safe-deletion checks: touched-module coverage unchanged at three decimals, AND each surviving case turns red when the line it guards breaks ("coverage did not drop" alone is never proof).
 
-If nothing needed folding, state `"nothing to consolidate"` in the completion message. There is no test-count cap (caps create omnibus tests); instead enforce limits: one act per test id, one assertion template per parametrize, never collapse golden/contract values, and keep issue references on regression cases. Report step 9's delta (net-new test functions, cases, and test lines) in the completion message and PR body, never in `TEST-REPORT.md`; negative test-line delta with held coverage is a good outcome.
+If nothing needed folding, state `"nothing to consolidate"` in the completion message. There is no test-count cap (caps create omnibus tests); instead enforce limits: one act per test id, one assertion template per parametrize, never collapse golden/contract values, and keep issue references on regression cases. Report step 9's delta (net-new test functions, cases, and test lines) in the completion message and PR body, never in the report file; negative test-line delta with held coverage is a good outcome.
 
 ## The Escalation Ladder
 
@@ -145,9 +150,9 @@ Test-first requires a failing assertion first, not a new function: a failing par
 
 **Step 4 - Framework exclusions.** `# pragma: no cover`, `/* istanbul ignore */`, `[ExcludeFromCodeCoverage]` require **explicit human approval**. Never add them silently or exclude a whole category; a unilateral exclusion is a shortcut governed by `escalate-over-shortcut`.
 
-**Step 5 - Documented exceptions.** Absolute last resort: list uncovered lines and their rationale in `TEST-REPORT.md` as the new baseline.
+**Step 5 - Documented exceptions.** Absolute last resort: list uncovered lines and their rationale in the report file as the new baseline.
 
-Update `TEST-REPORT.md` once resolved.
+Update the report file once resolved.
 
 ## Restructure Over Exclude
 
@@ -175,7 +180,7 @@ Exclude genuinely untestable platform bindings (Android `MediaCodec`, `NSDManage
 
 ## Report File Convention
 
-Maintain the report at the repo root (`TEST-REPORT.md` by default) on every gate run (step 7), overwriting it with fresh `git rev-parse --short HEAD`, test counts, coverage, and the lint figures from the `running-linters` step.
+Maintain the project's report file (`TEST-REPORT.md` at the repo root by default, or the existing report file/path the project already uses) on every gate run (step 7), overwriting it with fresh `git rev-parse --short HEAD`, test counts, coverage, and the lint figures from the `running-linters` step.
 
 ### Minimal required format
 
@@ -232,16 +237,16 @@ Projects may add extra sections (per-suite breakdowns, branch coverage, UI audit
 
 ### One snapshot, not a journal
 
-`TEST-REPORT.md` holds only the latest run: overwrite the entire file each pass and never append or retain prior runs. Include facts only (status, mode, git ref, test counts with pass/fail/skip breakdown when available, coverage numbers, exclusions, one line per lint tool with counts, and the `## Commands` fence). Omit implementation narrative, code snippets, changelogs, mode explanations, docs-drift audits, smoke-test walkthroughs, "Concerns" sections, and machine-workaround notes (put change context in commit/PR text, and record host-specific test gotchas in persistent agent memory/notes if available).
+The report file holds only the latest run: overwrite the entire file each pass and never append or retain prior runs. Include facts only (status, mode, git ref, test counts with pass/fail/skip breakdown when available, coverage numbers, exclusions, one line per lint tool with counts, and the `## Commands` fence). Omit implementation narrative, code snippets, changelogs, mode explanations, docs-drift audits, smoke-test walkthroughs, "Concerns" sections, and machine-workaround notes (put change context in commit/PR text, and record host-specific test gotchas in persistent agent memory/notes if available).
 
 ### Report file rules
 
-- **Path:** `TEST-REPORT.md` at repo root unless the project already uses another report filename (reuse that file instead of creating a second).
+- **Path:** Reuse the project's existing report file/path (e.g., `QUALITY.md`, found via `AGENTS.md`, repo docs/CI, or existing repo files) instead of creating a second report; default to `TEST-REPORT.md` at the repo root only when no existing report file exists.
 - **Valid forge markdown:** Must render cleanly on Gitea/GitHub, not just in a terminal: headers, tables, fenced commands, blank lines between blocks, ASCII only, escaped cell pipes. No box-drawing rules (`===`, `___`, U+2550), no em-dashes, and no bare indented field lists (which collapse into run-on paragraphs). Verify in a markdown preview.
 - **Git disposition:** Follows explicit user instructions and repository policy; this skill neither requires nor forbids tracking, staging, or committing the report.
 - **Immediate update:** Update during the task whenever tests or coverage change, never "later."
 - **Git hash above coverage results** to identify the measured revision.
-- **AGENTS.md** documents the coverage command and references `TEST-REPORT.md`.
+- **AGENTS.md** documents the coverage command and references the project's actual report file (`TEST-REPORT.md` by default, or its existing custom filename/path).
 - **CI vs. local:** With CI, PRs that regress coverage are rejected unless exempted with a new baseline; without CI, the local report records evidence for manual comparison.
 
 ## Heroic Coverage Scenarios
@@ -272,7 +277,7 @@ Apparent untestability usually means either a boundary simulation exists or the 
 | "Test-first means a new test function per behavior or per fix" | A parametrize case suffices. The assertion must fail before the change, including for a regression case; tag that case with its issue. |
 | "The framework makes this untestable" | Ask the human; they may know a trick or recommend restructuring. |
 | "Adding `pragma: no cover` is faster / asking takes longer" | Exclusions require explicit human approval; fix it or ask. |
-| "I'll update the report file after" | Update `TEST-REPORT.md` now; Git disposition is a separate repo-policy step. |
+| "I'll update the report file after" | Update the report file now; Git disposition is a separate repo-policy step. |
 | "The report must always be committed" / "The report must never be committed" | Neither comes from this skill; follow explicit user and repository policy. |
 | "Both branches do the same thing, testing one is enough" / "...so I'll test both" | Collapse identical branches or defensive branches nothing can trigger. |
 | "The C++/JS/other-language code is a separate concern" / "I got 100% on the main language" | Every language with production code in the repo requires its own coverage tool. |
@@ -285,8 +290,9 @@ Apparent untestability usually means either a boundary simulation exists or the 
 - Claiming completion with uninvestigated uncovered lines
 - Assuming code is unreachable without verifying (delete confirmed dead code)
 - Batching test-writing to the end
-- Treating `TEST-REPORT.md` as optional or claiming completion before updating it
-- Inventing or overriding `TEST-REPORT.md` Git commit policy instead of following user and repository instructions
+- Treating the report file as optional or claiming completion before updating it
+- Creating a second `TEST-REPORT.md` when the repository already keeps its report under another filename/path
+- Inventing or overriding the report file's Git commit policy instead of following user and repository instructions
 - Skipping straight to step 4 or 5 of the Escalation Ladder
 - Writing line-ticking tests that ignore behavior - delete the test, then cover via an existing behavior test or delete the line (`writing-tests`: the tick test)
 - Leaving a needed branch unreached, or testing both sides of identical branches
