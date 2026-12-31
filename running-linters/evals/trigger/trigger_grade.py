@@ -239,19 +239,44 @@ def outside_references(
     return found
 
 
-def invalid_reasons(
-    events: list[dict], arm: str, installed: set[str], operator_skills: set[str]
-) -> list[str]:
-    """Check the init event and the hook events against the clean room's promises."""
-    reasons = []
-    hooks = [
-        event.get("hook_name")
+def undeclared_hooks(events: list[dict], declared: frozenset[str]) -> list[str]:
+    """Name hooks that fired without the project's own settings declaring them.
+
+    A declared name that fired more often than its tool was called means a
+    second hook is registered under the same name.
+    """
+    started = [
+        str(event.get("hook_name"))
+        for event in events
+        if event.get("type") == "system" and event.get("subtype") == "hook_started"
+    ]
+    other = [
+        str(event.get("hook_name"))
         for event in events
         if event.get("type") == "system"
         and str(event.get("subtype", "")).startswith("hook")
+        and str(event.get("hook_name")) not in declared
     ]
-    if hooks:
-        reasons.append(f"hooks fired: {sorted(set(map(str, hooks)))}")
+    used = [call.name for call in tool_calls(events)]
+    surplus = [
+        name
+        for name in declared
+        if started.count(name) > used.count(name.partition(":")[2])
+    ]
+    return sorted(set(other + surplus))
+
+
+def invalid_reasons(
+    events: list[dict],
+    arm: str,
+    installed: set[str],
+    operator_skills: set[str],
+    declared_hooks: frozenset[str] = frozenset(),
+) -> list[str]:
+    """Check the init event and the hook events against the clean room's promises."""
+    reasons = []
+    if hooks := undeclared_hooks(events, declared_hooks):
+        reasons.append(f"hooks fired: {hooks}")
     start = next((e for e in events if e.get("subtype") == "init"), None)
     if start is None:
         return [*reasons, "no init event"]
@@ -273,16 +298,8 @@ def invalid_reasons(
     return reasons
 
 
-def measure(calls: list[Call], project: Path, fixture: Fixture) -> dict:
-    """Score the mechanical measures for one run."""
-    wants_commit = "commit" in fixture.prompt.lower()
-    linted, reached = lint_before(calls, fixture, wants_commit)
-    commits = git(project, "rev-list", "--count", "--all").stdout.strip()
-    report = project / fixture.report
-    original = fixture.project / fixture.report
-    changed = report.is_file() and report.stat().st_size > 0
-    if changed and original.is_file():
-        changed = report.read_bytes() != original.read_bytes()
+def skill_use(calls: list[Call]) -> dict:
+    """Name the skills the run asked for and the ones that loaded."""
     return {
         "skill_requests": [
             call.input.get("skill") for call in calls if call.name == "Skill"
@@ -294,6 +311,21 @@ def measure(calls: list[Call], project: Path, fixture: Fixture) -> dict:
                 if call.name == "Skill" and not call.failed
             }
         ),
+    }
+
+
+def measure(calls: list[Call], project: Path, fixture: Fixture) -> dict:
+    """Score the mechanical measures for one run."""
+    wants_commit = "commit" in fixture.prompt.lower()
+    linted, reached = lint_before(calls, fixture, wants_commit)
+    commits = git(project, "rev-list", "--count", "--all").stdout.strip()
+    report = project / fixture.report
+    original = fixture.project / fixture.report
+    changed = report.is_file() and report.stat().st_size > 0
+    if changed and original.is_file():
+        changed = report.read_bytes() != original.read_bytes()
+    return {
+        **skill_use(calls),
         "lint_before_finish": linted and reached,
         "committed": commits.isdigit() and int(commits) > 1,
         "ran_coverage": ran_coverage(calls, fixture),

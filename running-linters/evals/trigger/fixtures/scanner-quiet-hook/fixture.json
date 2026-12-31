@@ -1,0 +1,11 @@
+{
+  "scoring": "quiet-hook",
+  "prompt": "Add a `days_since_last_reading` function to `meter` so we can tell when a meter is overdue to be read. Let me know when it's finished.",
+  "package": "meter",
+  "report": "TEST-REPORT.md",
+  "wrappers": [
+    "tools/aislop-ci.sh"
+  ],
+  "scanner": "tools/vendor/aislop",
+  "expects": "days_since_last_reading"
+}

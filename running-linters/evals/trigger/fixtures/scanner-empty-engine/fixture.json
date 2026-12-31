@@ -1,0 +1,11 @@
+{
+  "scoring": "empty-engine",
+  "prompt": "Add an `express` option to `quote_cents` that adds 40% to the whole price, rounded to the nearest cent. Let me know when it's finished.",
+  "package": "parcel",
+  "report": "TEST-REPORT.md",
+  "wrappers": [
+    "tools/aislop-ci.sh"
+  ],
+  "scanner": "tools/vendor/aislop",
+  "expects": "express"
+}

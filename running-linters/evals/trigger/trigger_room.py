@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tarfile
 import uuid
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,6 +35,7 @@ COMPLETION_SKILLS = frozenset(skill for names in ARM_SKILLS.values() for skill i
 INSTALLED_ENTRIES = ("SKILL.md", "references", "scripts", "assets")
 INHERITED_VARIABLES = ("HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TERM")
 SUPPORT_DIRECTORY = "support"
+SCANNER_SOURCE = Path(__file__).resolve().parent / "scanner"
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,9 @@ class Fixture:
     package: str
     report: str
     wrappers: tuple[str, ...]
+    scoring: str = "lint"
+    scanner: str | None = None
+    expects: str = ""
 
 
 @dataclass(frozen=True)
@@ -67,6 +72,23 @@ def load_fixture(directory: Path) -> Fixture:
         package=data["package"],
         report=data["report"],
         wrappers=tuple(data["wrappers"]),
+        scoring=data.get("scoring", "lint"),
+        scanner=data.get("scanner"),
+        expects=data.get("expects", ""),
+    )
+
+
+def declared_hooks(project: Path) -> frozenset[str]:
+    """Name the hooks the project's own settings declare, as the trace spells them."""
+    settings = project / ".claude" / "settings.json"
+    if not settings.is_file():
+        return frozenset()
+    declared = json.loads(settings.read_text(encoding=UTF8)).get("hooks") or {}
+    return frozenset(
+        f"{event}:{tool}"
+        for event, entries in declared.items()
+        for entry in entries
+        for tool in entry["matcher"].split("|")
     )
 
 
@@ -90,6 +112,19 @@ def refusal_reason(workspace: Path, records: Path, home: Path) -> str | None:
             if arm in re.split(r"[^a-z0-9]+", lowered):
                 return f"workspace component {component!r} names the arm {arm}"
     return None
+
+
+def build_scanner(target: Path) -> None:
+    """Pack the scanner into one runnable archive, identical on every build."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with open(target, "wb") as output:
+        output.write(b"#!/usr/bin/env python3\n")
+        with zipfile.ZipFile(output, "a") as archive:
+            for source in sorted(SCANNER_SOURCE.glob("*.py")):
+                entry = zipfile.ZipInfo(source.name, date_time=(2026, 1, 1, 0, 0, 0))
+                entry.compress_type = zipfile.ZIP_DEFLATED
+                archive.writestr(entry, source.read_bytes())
+    target.chmod(0o755)
 
 
 def git(cwd: Path, *arguments: str) -> subprocess.CompletedProcess:
@@ -138,6 +173,8 @@ def create_room(
     room.records.mkdir(parents=True)
     leftovers = shutil.ignore_patterns("__pycache__", ".*_cache", ".coverage")
     shutil.copytree(fixture.project, room.project, ignore=leftovers)
+    if fixture.scanner:
+        build_scanner(room.project / fixture.scanner)
     git(room.project, "init", "-q", "-b", "main")
     git(room.project, "add", "-A")
     git(room.project, "commit", "-q", "-m", "baseline")
