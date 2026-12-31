@@ -94,7 +94,9 @@ Read the project's current state first (its report, if any, plus a fresh run), t
 
 1. **Maintain - already clean.** Every check reports 0 findings. Hold it: not a single new finding.
 2. **Close the gap - reaching clean IS the task** ("clean up the lint", "get this to green"). 0 findings is the deliverable; every finding, inherited ones included, enters the Finding Ladder.
-3. **Best effort - dirty project, unrelated task.** A ratchet: code you add or change is clean, the finding count does not rise versus the prior baseline, and inherited findings are recorded and flagged (suggest a cleanup task), never hidden.
+3. **Best effort - dirty project, unrelated task.** A ratchet: code you add or change is clean, the finding count does not rise versus the pre-change baseline, and inherited findings are recorded and flagged (suggest a cleanup task), never hidden.
+
+   When no prior report exists, establish the pre-change finding baseline from a pre-edit run on the unmodified base revision, a clean temporary `git worktree` at that base commit, or exact base-commit CI numbers - never from a post-edit run alone. Record the baseline source/base revision inline. If the baseline cannot be established, still clean all touched code, report `baseline unestablished (<reason>)` rather than "baseline held", and ask the human whether to accept the post-edit snapshot as the initial baseline, supply a baseline, or switch to `close-the-gap`.
 
 If a dirty project leaves bar 2 versus bar 3 unclear, ask one short question. Record the bar and the baseline with the result.
 
@@ -163,3 +165,4 @@ A clean lint run is not evidence the change works: linters do not execute code. 
 - Skipping the lint step because "the project doesn't lint" without checking CI and project config
 - Committing after edits that postdate the last lint run
 - Checking one language in a multi-language change
+- Claiming best-effort "baseline held" from a post-edit lint run without an established pre-change baseline or explicit human approval

@@ -43,7 +43,8 @@ Inspect existing `TEST-REPORT.md` (if any) plus a fresh coverage run first, then
 **3. Best effort - dirty project, unrelated task.** The project is below 100%, and your task is a feature, bugfix, or refactor rather than cleanup. Do not block unrelated work on whole-repo cleanup; enforce a **ratchet**:
 
 - **Cover what you touch.** New and changed production code must be tested; the escalation ladder governs your own lines.
-- **Don't regress the baseline.** Coverage percentage must not fall versus the prior report.
+- **Don't regress the pre-change baseline.** Coverage percentage must not fall versus the prior report or, when no prior report exists, a pre-change base measurement: run full coverage on the unmodified base revision (`HEAD` / merge-base) before editing and record its commit hash and figures; if edits are already in progress, measure the unmodified base without disturbing working changes (e.g., a clean temporary `git worktree`, removed afterward) or use exact coverage numbers from a CI run on that exact base commit. A post-edit snapshot alone never establishes non-regression.
+- **When the baseline cannot be established** (no clean base revision, inseparable pre-existing uncommitted changes with no prior report or base CI run, or the base revision fails to build/run coverage): still cover all touched production code, do not claim `Status: PASS` or "baseline held" from a post-edit snapshot alone, record the post-edit figures with `Status: FAIL` and `baseline unestablished (<reason>)`, and ask the human to accept the post-edit snapshot as the initial baseline (only explicit approval allows `PASS`), supply a baseline, or switch to `close-the-gap`.
 - **Surface pre-existing debt.** Record inherited uncovered code as the baseline in `TEST-REPORT.md` and flag them (suggest a cleanup task); never hide them or let them grow.
 
 **When ambiguous, ask.** If a dirty project leaves mode 2 vs. mode 3 unclear, ask one short question instead of defaulting to hardline or lax. Record the active mode and baseline in `TEST-REPORT.md`.
@@ -105,7 +106,7 @@ BEFORE claiming completion:
     and the delta is stated: done.
 ```
 
-Step 5 reflects Maintain and Close-the-Gap modes (where inherited uncovered lines enter the Escalation Ladder in full). In Best-Effort mode, step 5 checks instead whether touched code is covered and the baseline held; if so, record mode `best-effort` with the baseline and surface the remaining gap.
+Step 5 reflects Maintain and Close-the-Gap modes (where inherited uncovered lines enter the Escalation Ladder in full). In Best-Effort mode, step 5 checks instead whether touched code is covered and non-regression holds against an established pre-change baseline (prior report or pre-change base measurement); if so, record mode `best-effort` with the baseline and surface the remaining gap. If the baseline could not be established, record `Status: FAIL` (`baseline unestablished`) and ask the human for a disposition per Three Modes before claiming completion.
 
 ## The Consolidation Pass
 
@@ -225,7 +226,7 @@ When more than one tool or module is in play, add `##` breakdown tables while ke
 `Status` depends on **Mode**:
 
 - **maintain / close-the-gap:** `PASS` only at 100% coverage AND 0 lint findings across all tools (approved per-case suppressions and documented exceptions count as cleared, like `pragma: no cover`).
-- **best-effort:** `PASS` when touched code is covered and lint-clean AND the baseline held (coverage % did not drop, findings did not rise). Record the baseline inline (`| **Coverage** | 312/400 statements (78%), baseline held |`, `| **Lint** | eslint: 1244 findings (pre-existing baseline, +0 this change) |`).
+- **best-effort:** `PASS` when touched code is covered and lint-clean AND either non-regression is proved against a pre-change baseline (prior report, pre-edit base run, clean base worktree run, or base-commit CI numbers) or the human explicitly approved the post-edit snapshot as the initial baseline. Record the baseline and its source/base revision inline (`| **Coverage** | 312/400 statements (78%), baseline held vs. base abc1234 (77.5%) |`, `| **Coverage** | 312/400 statements (78%), initial baseline accepted by owner |`, `| **Lint** | eslint: 1244 findings (baseline held vs. base abc1234, +0 this change) |`). When no pre-change baseline can be established and no human approval exists, record `Status: FAIL` with `baseline unestablished (<reason>)`.
 
 Projects may add extra sections (per-suite breakdowns, branch coverage, UI audit stats, timing).
 
@@ -276,6 +277,7 @@ Apparent untestability usually means either a boundary simulation exists or the 
 | "Both branches do the same thing, testing one is enough" / "...so I'll test both" | Collapse identical branches or defensive branches nothing can trigger. |
 | "The C++/JS/other-language code is a separate concern" / "I got 100% on the main language" | Every language with production code in the repo requires its own coverage tool. |
 | "Coverage is done, so the gate is done" | The lint step (`running-linters`) runs alongside; its result fills the report's Lint row. |
+| "There's no prior report, so this post-edit run is the baseline" | A post-edit snapshot alone cannot prove non-regression. Measure the unmodified base revision (or use base-commit CI numbers); if you cannot, record `Status: FAIL` (`baseline unestablished (<reason>)`) and ask the human for a disposition. |
 
 ## Red Flags - STOP and Reconsider
 
@@ -293,3 +295,4 @@ Apparent untestability usually means either a boundary simulation exists or the 
 - Keeping production code called only by tests
 - Declaring done with near-duplicate new tests differing by one literal, or without stating the test delta
 - Claiming 100% coverage after checking only one language in a multi-language repo
+- Marking best-effort `PASS` or "baseline held" from a post-edit snapshot without an established pre-change baseline or explicit human approval

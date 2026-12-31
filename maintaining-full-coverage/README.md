@@ -12,7 +12,7 @@ When loaded, this skill enforces a completion gate on production code:
 2. **Three Modes calibrate what "done" means**, since not every project starts at 100%:
    - **Maintain** - the project is already clean; hold the bar, no regressions allowed.
    - **Close the gap** - reaching 100% coverage IS the task; the same strict bar applies to every uncovered line.
-   - **Best effort** - the project is dirty and the task is a feature, bugfix, or refactor elsewhere. The bar becomes a ratchet: cover what you touch, don't let coverage fall versus the prior report, and surface pre-existing debt instead of silently inheriting it.
+   - **Best effort** - the project is dirty and the task is a feature, bugfix, or refactor elsewhere. The bar becomes a ratchet: cover what you touch, don't let coverage fall versus the pre-change baseline (prior report or pre-change base measurement; otherwise record `Status: FAIL` with `baseline unestablished` and ask the human), and surface pre-existing debt instead of silently inheriting it.
 3. **A required report file** records verification evidence only - status, mode, counts, coverage, lint findings, exclusions; explicit current-task user instructions, then repository policy, decide whether it is tracked, staged, or committed.
 4. **A strict escalation ladder** when the gate fails: cover the line the cheapest honest way, heroic testing / restructuring, ask the human, framework exclusions (with approval), documented exceptions (last resort).
 5. **A consolidation pass** once the bar is met: the tests the change added are folded into cases, merged into existing tests that perform the same act, or deleted along with production code only they reach, and the test delta is stated with the completion claim. Coverage is the bar; test count is a cost.
@@ -84,7 +84,7 @@ This skill was developed using the [TDD-for-skills](https://github.com/anthropic
 | Startup/Shutdown (daemon) | Mock init deps, trigger teardown explicitly |
 | Hollow Coverage (code review) | Tests that cover without testing behavior |
 
-**Every skill section is covered** by at least one scenario. See [AUDIT.md](AUDIT.md) for the full coverage matrix.
+See [AUDIT.md](AUDIT.md) for the current scenario coverage matrix.
 
 All RED-GREEN comparisons are in `docs/evidence/`.
 

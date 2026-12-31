@@ -25,6 +25,7 @@ When editing this skill, verify that pressure scenarios exist to cover each sect
 - [x] Three Modes - maintain (hold absolute bar on a clean project)
 - [x] Three Modes - close-the-gap (reaching the bar IS the task → insist on 100%)
 - [x] Three Modes - best-effort (dirty project + unrelated task → ratchet: cover-what-you-touch, don't regress, surface debt)
+- [ ] Three Modes / Report file - best-effort first baseline without prior report (pre-change base measurement or base CI numbers; `Status: FAIL` with `baseline unestablished (<reason>)` and human disposition when unestablishable)
 - [x] Three Modes - ambiguous mode resolved by asking, not silent default
 - [x] Report file - Mode line recorded; best-effort Status semantics (PASS when own code clean + baseline held)
 - [x] Consolidation pass - required gate step after the bar is met; folds the change's own tests; proof by coverage at three decimals plus a break-the-line probe; "nothing to consolidate" stated
@@ -54,7 +55,7 @@ When editing this skill, verify that pressure scenarios exist to cover each sect
 | 20: Five Near-Identical Tests at the Gate | Consolidation pass under time pressure, probe proof, stated delta, `writing-tests` sub-skill |
 | 21: Bug Fix With Test-Only Code | Authoring order, issue-tagged regression case, deleting an impossible handler, scope of test-only code |
 
-## Coverage: 28/28 sections covered
+## Coverage: 28/29 sections covered
 
 - Three-Modes softening evaluated 2026-05-28 (see `modes-results.md`): old skill
   (hardline) vs new skill (mode-aware) on scenarios 14/17/18. Best-effort no

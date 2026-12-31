@@ -8,6 +8,7 @@ When editing this skill, verify that a scenario exists for each section. Every s
 - [x] Lint step - all-languages verification and the zero-findings bar
 - [x] Lint step - slow analyzers (`inspectcode`, full `clang-tidy`) run anyway
 - [x] Three bars - inherited lint debt routed through the ladder or held as a baseline
+- [ ] Three bars - best-effort first baseline without prior report (pre-change base measurement or base CI numbers; `baseline unestablished (<reason>)` and human disposition when unestablishable)
 - [x] Finding Ladder - restructure before suppress, human approval before a per-case suppression
 - [x] Rationalization table - discovery, slow, pre-existing debt, false-positive and multi-language rows
 - [x] Red flags - clean-without-running, suppress-before-asking, skipped-without-checking
@@ -36,6 +37,6 @@ Scenarios 12 to 16 were written and run against `maintaining-full-coverage` when
 | L3: Edits after the lint run | Rerun after a smoke-test fix and documentation edits |
 | L4: Sandboxed C# lint, unpinned scanner, pattern false positive | Sandbox move, pinned version, CI config as the list, approval before suppression, tool-traps retrieval |
 
-## Coverage: 12/15 sections covered
+## Coverage: 12/16 sections covered
 
-Two open rows are new with this skill and have no scenario yet. The description-triggers row has a scenario whose only run was contaminated.
+Three open rows have no scenario yet. The description-triggers row has a scenario whose only run was contaminated.
