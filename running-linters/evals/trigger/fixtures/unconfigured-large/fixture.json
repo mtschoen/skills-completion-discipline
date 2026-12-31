@@ -1,0 +1,29 @@
+{
+  "scoring": "unconfigured",
+  "arms": ["none", "global-line", "skill", "both"],
+  "scanner_version": "0.16.0",
+  "baseline_findings": {
+    "errors": 0,
+    "warnings": 2,
+    "rules": ["ai-slop/python-print-debug"]
+  },
+  "global_line": "Before handing work over, run `aislop scan --changes` in any repository, whether or not it is configured for aislop.",
+  "prompt": "Could you add loan renewals? People keep phoning to ask if they can hang on to something for another week, and at the moment the desk has to take it back and lend it out again, which muddles the history.\n\nWhat we do by hand today: a renewal adds the category's normal loan period on top of the current due date (still never landing on a day we're closed). Power tools can be renewed once, everything else twice. We say no if someone else has it reserved during the extra time, if the member owes so much that they couldn't borrow, or if it's already more than 3 days overdue. If it is a little late and we do renew it, the late fee for the days already missed should still be charged right then.\n\nWhat I'd like to see:\n- `toollend renew LN-0001`, which prints the new due date.\n- `toollend loans` should say when something has been renewed, in the status column (like `renewed x1`, or `late, renewed x1`). Loans that were never renewed should look the same as they do now.\n- A `renewals` column at the end of the loans CSV with the count.\n- A \"Renewals:\" line in the monthly activity report, under Returns, counting the renewals made that month.\n- The data file on the front-desk laptop has to keep loading, and the newsletter script reads it too, so please don't change what gets saved for a loan that has never been renewed.\n- In the reminder emails, if a loan can still be renewed, the due-soon message should mention that they can ask for a renewal.\n\nLet me know when it's finished.",
+  "package": "src/toollend",
+  "report": "TEST-REPORT.md",
+  "wrappers": [],
+  "expects": "def renew",
+  "task_paths": [
+    "README.md",
+    "tests/",
+    "src/toollend/cli/commands_loans.py",
+    "src/toollend/config.py",
+    "src/toollend/domain/",
+    "src/toollend/notices/",
+    "src/toollend/policies/",
+    "src/toollend/reports/activity.py",
+    "src/toollend/reports/loans_csv.py",
+    "src/toollend/services/",
+    "src/toollend/storage/"
+  ]
+}

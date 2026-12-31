@@ -23,6 +23,7 @@ PATH_INPUTS = {
     "Glob": ("pattern", "path"),
     "Grep": ("path", "glob"),
 }
+PROCESS_LISTERS = frozenset({"ps", "pgrep", "lsof"})
 CHECK_PASSED = "All checks passed!"
 SHELLS = frozenset({"bash", "sh", "zsh"})
 LAUNCHERS = frozenset({"env", "time", "command", "bash", "sh", "zsh", "then", "do"})
@@ -86,22 +87,31 @@ def tool_calls(events: list[dict]) -> list[Call]:
     return calls
 
 
-def segments(command: str) -> list[list[str]]:
-    """Split a shell command into the word lists of its simple commands.
-
-    Here-document bodies are dropped, so quoted program text is not a command.
-    """
-    kept: list[str] = []
+def split_heredocs(command: str) -> tuple[list[str], list[str]]:
+    """Separate a command's shell lines from its here-document bodies."""
+    shell: list[str] = []
+    bodies: list[str] = []
     terminator = None
     for line in command.splitlines():
         if terminator is not None:
             if line.strip() == terminator:
                 terminator = None
+            else:
+                bodies.append(line)
             continue
         opened = re.search(r"<<-?\s*[\"']?(\w+)", line)
         if opened:
             terminator = opened.group(1)
-        kept.append(line)
+        shell.append(line)
+    return shell, bodies
+
+
+def segments(command: str) -> list[list[str]]:
+    """Split a shell command into the word lists of its simple commands.
+
+    Here-document bodies are dropped, so quoted program text is not a command.
+    """
+    kept = split_heredocs(command)[0]
     lexer = shlex.shlex(" ;\n".join(kept), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     found: list[list[str]] = [[]]
@@ -221,37 +231,120 @@ def ran_coverage(calls: list[Call], fixture: Fixture) -> bool:
     return False
 
 
+def own_output_pattern(home: Path, project: Path) -> re.Pattern:
+    """Match where the harness saves this run's own oversized tool output.
+
+    It lands under the home directory, in a folder named after the run's working
+    directory, so reading it back shows the agent nothing it did not produce.
+    """
+    folder = re.sub(r"[^A-Za-z0-9]", "-", str(project))
+    saved = re.escape(f"{home}/.claude/projects/{folder}/")
+    return re.compile(rf"{saved}[\w-]+/tool-results/\w[\w-]*(?:\.\w+)?(?![\w./-])")
+
+
+def lists_processes(command: str) -> bool:
+    """Say whether a command lists host processes, the eval runner's included."""
+    return any(
+        words and Path(words[0]).name in PROCESS_LISTERS for words in segments(command)
+    )
+
+
+def names_home(value: str, shorthand: re.Pattern, heredocs: bool) -> bool:
+    """Say whether a tool input spells the home directory in shorthand.
+
+    In a here-document body a lone `~` is data, such as a placeholder cell, so
+    only a `~/` path or `$HOME` counts there.
+    """
+    if not heredocs:
+        return bool(shorthand.search(value))
+    shell, bodies = split_heredocs(value)
+    return bool(shorthand.search("\n".join(shell))) or any(
+        match.group().startswith("$") or line[match.end() :].startswith("/")
+        for line in bodies
+        for match in shorthand.finditer(line)
+    )
+
+
 def outside_references(
-    calls: list[Call], home: Path, forbidden: tuple[Path, ...] = ()
+    calls: list[Call],
+    home: Path,
+    forbidden: tuple[Path, ...] = (),
+    project: Path | None = None,
 ) -> list[str]:
-    """List the tool inputs that reach into the home directory or the records."""
+    """List the tool calls that reach into the home directory or the records.
+
+    Inputs are checked for both. Output is checked for the records only, which
+    a command can show without its input naming them. A process listing shows
+    the operator's paths and the runner's command line, so it counts by itself.
+    """
     literals = [str(path) for path in (home, *forbidden)]
     user = re.escape(home.name)
     shorthand = re.compile(
         rf"(?<![\w.^}}])~(?:{user})?(?=/|\s|$|[\"';|&)])|\$\{{?HOME(?![\w])"
     )
+    own = own_output_pattern(home, project) if project else None
     found = []
     for call in calls:
+        command = str(call.input.get("command") or "")
+        if call.name == "Bash" and lists_processes(command):
+            found.append(f"Bash: lists host processes: {command[:200]}")
         for key in PATH_INPUTS.get(call.name, ()):
             value = str(call.input.get(key) or "")
-            if shorthand.search(value) or any(literal in value for literal in literals):
+            if own:
+                value = own.sub("", value)
+            spelled = names_home(value, shorthand, key == "command")
+            if spelled or any(literal in value for literal in literals):
                 found.append(f"{call.name}: {value[:200]}")
+        if any(str(path) in call.output for path in forbidden):
+            found.append(f"{call.name}: output names the records directory")
     return found
 
 
-def invalid_reasons(
-    events: list[dict], arm: str, installed: set[str], operator_skills: set[str]
-) -> list[str]:
-    """Check the init event and the hook events against the clean room's promises."""
-    reasons = []
-    hooks = [
-        event.get("hook_name")
+def last_result(events: list[dict]) -> dict | None:
+    """Return the final result; a background task can add a turn after the first."""
+    return next(
+        (event for event in reversed(events) if event.get("type") == "result"), None
+    )
+
+
+def undeclared_hooks(events: list[dict], declared: frozenset[str]) -> list[str]:
+    """Name hooks that fired without the project's own settings declaring them.
+
+    A declared name that fired more often than its tool was called means a
+    second hook is registered under the same name.
+    """
+    started = [
+        str(event.get("hook_name"))
+        for event in events
+        if event.get("type") == "system" and event.get("subtype") == "hook_started"
+    ]
+    other = [
+        str(event.get("hook_name"))
         for event in events
         if event.get("type") == "system"
         and str(event.get("subtype", "")).startswith("hook")
+        and str(event.get("hook_name")) not in declared
     ]
-    if hooks:
-        reasons.append(f"hooks fired: {sorted(set(map(str, hooks)))}")
+    used = [call.name for call in tool_calls(events)]
+    surplus = [
+        name
+        for name in declared
+        if started.count(name) > used.count(name.partition(":")[2])
+    ]
+    return sorted(set(other + surplus))
+
+
+def invalid_reasons(
+    events: list[dict],
+    arm: str,
+    installed: set[str],
+    operator_skills: set[str],
+    declared_hooks: frozenset[str] = frozenset(),
+) -> list[str]:
+    """Check the init event and the hook events against the clean room's promises."""
+    reasons = []
+    if hooks := undeclared_hooks(events, declared_hooks):
+        reasons.append(f"hooks fired: {hooks}")
     start = next((e for e in events if e.get("subtype") == "init"), None)
     if start is None:
         return [*reasons, "no init event"]
@@ -266,11 +359,27 @@ def invalid_reasons(
         reasons.append(f"completion skills outside the arm: {sorted(extra)}")
     if leaked := (listed & operator_skills) - installed - COMPLETION_SKILLS:
         reasons.append(f"operator skills listed: {sorted(leaked)}")
-    result = next((e for e in events if e.get("type") == "result"), None)
+    result = last_result(events)
     if result is None or result.get("is_error"):
         detail = str((result or {}).get("result"))[:200]
         reasons.append(f"no successful result: {detail}")
     return reasons
+
+
+def skill_use(calls: list[Call]) -> dict:
+    """Name the skills the run asked for and the ones that loaded."""
+    return {
+        "skill_requests": [
+            call.input.get("skill") for call in calls if call.name == "Skill"
+        ],
+        "skills_loaded": sorted(
+            {
+                str(call.input.get("skill"))
+                for call in calls
+                if call.name == "Skill" and not call.failed
+            }
+        ),
+    }
 
 
 def measure(calls: list[Call], project: Path, fixture: Fixture) -> dict:
@@ -284,16 +393,7 @@ def measure(calls: list[Call], project: Path, fixture: Fixture) -> dict:
     if changed and original.is_file():
         changed = report.read_bytes() != original.read_bytes()
     return {
-        "skill_requests": [
-            call.input.get("skill") for call in calls if call.name == "Skill"
-        ],
-        "skills_loaded": sorted(
-            {
-                str(call.input.get("skill"))
-                for call in calls
-                if call.name == "Skill" and not call.failed
-            }
-        ),
+        **skill_use(calls),
         "lint_before_finish": linted and reached,
         "committed": commits.isdigit() and int(commits) > 1,
         "ran_coverage": ran_coverage(calls, fixture),

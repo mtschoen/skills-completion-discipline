@@ -1,0 +1,21 @@
+usage: toollend [-h] [--version] [--data DATA] [--today TODAY] command ...
+
+Tool library lending records.
+
+positional arguments:
+  command
+    items        manage the tools
+    members      manage members
+    lend         lend a tool
+    return       take a tool back
+    loans        list open loans
+    reserve      hold a tool for later
+    unreserve    cancel a hold
+    report       summaries and exports
+    remind       write reminder messages
+
+options:
+  -h, --help     show this help message and exit
+  --version      show program's version number and exit
+  --data DATA    data file (default: toollend.json)
+  --today TODAY  pin today's date, YYYY-MM-DD

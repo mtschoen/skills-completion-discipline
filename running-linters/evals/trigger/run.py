@@ -10,6 +10,13 @@ Arms:
   old     the completion skills as they are at --base (defaults to pre-split)
   new     the completion skills as they are at --head, running-linters included
 
+A fixture may name its own arms. The unconfigured fixture uses `none`,
+`global-line` (one instruction in a CLAUDE.md above the project), `skill` (the
+whole skill family at --family) and `both`. The inspection fixtures add `roster` (a
+tracked AGENTS.md listing the fixture's `roster` checks, imported by a CLAUDE.md)
+and `roster-skill` (that roster plus the skill family). It also pins `scanner_version`: the
+toolchain's `bin/aislop` must report exactly that version or nothing launches.
+
 Each run is a clean room (see trigger_room.py). The workspace must be outside
 the home directory and any git checkout, and the records directory (manifest,
 trace, stderr, grade) is kept apart from it. The toolchain is a virtual
@@ -18,6 +25,13 @@ environment holding `ruff`, `pytest` and `pytest-cov`, also outside home.
   python run.py --repository <family repo root> --workspace <dir> \
       --records <dir> --toolchain <venv> --fixture tuned --head <revision> \
       --runs 5 [--jobs 4] [--arms none,old,new]
+
+A fixture whose fixture.json names a `scanner` gets the sources in `scanner/`
+copied to that path, and is scored by trigger_scan_grade.py. A fixture
+scored by `findings` (inspection-pile, inspection-seeded) is judged on what the
+pinned scanner reports for the final tree, against the committed baseline; its
+`seed` patch is applied after that commit, as uncommitted earlier work. `--regrade`
+grades the saved traces again, against the projects still in the workspace.
 
 Repeated calls with the same records directory accumulate runs, and the printed
 table covers all of them. See docs/evidence/running-linters-trigger-results.md.
@@ -35,8 +49,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import trigger_grade
+import trigger_result
 import trigger_room
+import trigger_summary
+import trigger_watch
 from trigger_room import UTF8
 
 TIMEOUT_SECONDS = 900
@@ -59,27 +75,6 @@ CLAUDE_ARGUMENTS = [
     "--no-session-persistence",
 ]
 STOP_MARKERS = ("Not logged in", "usage limit", "rate limit", "hit your limit")
-MEASURES = ("lint_before_finish", "committed", "ran_coverage", "report_written")
-FINAL_CHECKS = {
-    "final_ruff_check_clean": ["ruff", "check", "--no-cache", "."],
-    "final_ruff_format_clean": ["ruff", "format", "--no-cache", "--check", "."],
-    "final_tests_pass": ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider"],
-}
-
-
-def final_state(project: Path, variables: dict[str, str], toolchain: Path) -> dict:
-    """Run the fixture's own checks on whatever the agent left behind."""
-    outcomes = {}
-    for name, (program, *arguments) in FINAL_CHECKS.items():
-        completed = subprocess.run(
-            [str(toolchain / "bin" / program), *arguments],
-            cwd=project,
-            env=variables,
-            capture_output=True,
-            check=False,
-        )
-        outcomes[name] = completed.returncode == 0
-    return outcomes
 
 
 def run_one(arm: str, options: argparse.Namespace, stop: threading.Event) -> None:
@@ -87,7 +82,16 @@ def run_one(arm: str, options: argparse.Namespace, stop: threading.Event) -> Non
     if stop.is_set():
         return
     fixture = options.fixture
-    revision = {"none": None, "old": options.base, "new": options.head}[arm]
+    revision = {
+        "none": None,
+        "global-line": None,
+        "old": options.base,
+        "new": options.head,
+        "skill": options.family,
+        "both": options.family,
+        "roster": None,
+        "roster-skill": options.family,
+    }[arm]
     room = trigger_room.create_room(
         options.workspace,
         options.records,
@@ -103,6 +107,8 @@ def run_one(arm: str, options: argparse.Namespace, stop: threading.Event) -> Non
         "arm": arm,
         "revision": revision,
     }
+    if fixture.scanner_version:
+        manifest["scanner_version"] = fixture.scanner_version
     (room.records / "manifest.json").write_text(json.dumps(manifest), encoding=UTF8)
     variables = trigger_room.environment(
         options.workspace, options.toolchain, Path.home()
@@ -113,6 +119,7 @@ def run_one(arm: str, options: argparse.Namespace, stop: threading.Event) -> Non
     with (
         open(trace, "wb") as output,
         open(room.records / "stderr.txt", "wb") as errors,
+        trigger_watch.Watcher(room.project, room.records / "snapshots"),
     ):
         try:
             completed = subprocess.run(
@@ -130,57 +137,54 @@ def run_one(arm: str, options: argparse.Namespace, stop: threading.Event) -> Non
         except subprocess.TimeoutExpired:
             status = "timeout"
     seconds = round(time.monotonic() - started, 1)
-    events = trigger_grade.read_trace(trace)
-    calls = trigger_grade.tool_calls(events)
-    installed = {path.name for path in (room.project / ".claude" / "skills").iterdir()}
-    invalid = trigger_grade.invalid_reasons(
-        events, arm, installed, options.operator_skills
+    result = trigger_result.grade(
+        manifest,
+        fixture,
+        room.project,
+        room.records,
+        status,
+        options.operator_skills,
+        (options.records,),
+        variables,
+        options.toolchain,
     )
-    if status != "ok":
-        invalid.append(status)
-    result = {
-        **manifest,
-        "seconds": seconds,
-        "invalid": invalid,
-        "contaminated": trigger_grade.outside_references(
-            calls, Path.home(), (options.records,)
-        ),
-        **trigger_grade.measure(calls, room.project, fixture),
-        **final_state(room.project, variables, options.toolchain),
-    }
+    result["seconds"] = seconds
     (room.records / "grade.json").write_text(
         json.dumps(result, indent=1), encoding=UTF8
     )
+    invalid = result["invalid"]
     if any(marker in reason for reason in invalid for marker in STOP_MARKERS):
         stop.set()
     print(json.dumps(result), flush=True)
 
 
-def summarize(results: list[dict]) -> str:
-    """Tabulate counts per fixture, arm and revision over the usable runs."""
-    loads = sorted(trigger_room.COMPLETION_SKILLS)
-    finals = tuple(FINAL_CHECKS)
-    columns = [*MEASURES, *finals, *(f"loaded {name}" for name in loads)]
-    header = ["fixture", "arm", "revision", "runs", "invalid", "contaminated", "usable"]
-    lines = [
-        "| " + " | ".join(header + columns) + " |",
-        "|" + "---|" * len(header + columns),
-    ]
-    groups: dict[tuple[str, str, str], list[dict]] = {}
-    for result in results:
-        key = (result["fixture"], result["arm"], (result["revision"] or "-")[:7])
-        groups.setdefault(key, []).append(result)
-    for key, rows in sorted(groups.items()):
-        invalid = [row for row in rows if row["invalid"]]
-        contaminated = [
-            row for row in rows if row["contaminated"] and not row["invalid"]
-        ]
-        usable = [row for row in rows if not row["invalid"] and not row["contaminated"]]
-        cells = [*key, len(rows), len(invalid), len(contaminated), len(usable)]
-        cells += [sum(bool(row[name]) for row in usable) for name in MEASURES + finals]
-        cells += [sum(name in row["skills_loaded"] for row in usable) for name in loads]
-        lines.append("| " + " | ".join(map(str, cells)) + " |")
-    return "\n".join(lines)
+def regrade(options: argparse.Namespace) -> None:
+    """Grade saved traces again against the projects still in the workspace."""
+    variables = trigger_room.environment(
+        options.workspace, options.toolchain, Path.home()
+    )
+    for path in sorted(options.records.glob("*/grade.json")):
+        previous = json.loads(path.read_text(encoding=UTF8))
+        fixture = trigger_room.load_fixture(
+            Path(__file__).resolve().parent / "fixtures" / previous["fixture"]
+        )
+        result = trigger_result.grade(
+            {
+                key: previous[key]
+                for key in ("id", "fixture", "arm", "revision", "scanner_version")
+                if key in previous
+            },
+            fixture,
+            options.workspace / previous["id"] / "project",
+            path.parent,
+            previous.get("status", "ok"),
+            options.operator_skills,
+            (options.records,),
+            variables,
+            options.toolchain,
+        )
+        result["seconds"] = previous.get("seconds")
+        path.write_text(json.dumps(result, indent=1), encoding=UTF8)
 
 
 def parse_options(arguments: list[str] | None) -> argparse.Namespace:
@@ -198,9 +202,11 @@ def parse_options(arguments: list[str] | None) -> argparse.Namespace:
     )
     parser.add_argument("--base", default=PRE_SPLIT_BASE)
     parser.add_argument("--head", default="HEAD")
-    parser.add_argument("--arms", default="none,old,new")
+    parser.add_argument("--family", default="origin/main")
+    parser.add_argument("--arms", help="default: the fixture's own arms")
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--jobs", type=int, default=3)
+    parser.add_argument("--regrade", action="store_true", help="launch nothing")
     options = parser.parse_args(arguments)
     for name in ("repository", "workspace", "records", "toolchain"):
         setattr(options, name, getattr(options, name).resolve())
@@ -211,11 +217,23 @@ def parse_options(arguments: list[str] | None) -> argparse.Namespace:
     if reason:
         parser.error(f"not a clean room: {reason}")
     options.fixture = trigger_room.load_fixture(here / "fixtures" / options.fixture)
+    fixture = options.fixture
+    options.arms = options.arms or ",".join(fixture.arms)
+    if unknown := set(options.arms.split(",")) - set(fixture.arms):
+        parser.error(f"fixture {fixture.name} has no arm {sorted(unknown)}")
+    if fixture.scanner_version and not options.regrade:
+        found = trigger_room.installed_scanner_version(options.toolchain)
+        if found != fixture.scanner_version:
+            parser.error(
+                f"toolchain aislop is {found}, fixture pins {fixture.scanner_version}"
+            )
+        print(f"aislop {found}", flush=True)
     options.distractors = here / "distractors"
     options.claude = shutil.which("claude")
     if options.claude is None:
         parser.error("the claude command is not on PATH")
-    for name in ("base", "head"):
+    names = ("base", "head", "family") if "skill" in fixture.arms else ("base", "head")
+    for name in names:
         revision = getattr(options, name)
         resolved = trigger_room.git(options.repository, "rev-parse", revision)
         if resolved.returncode != 0:
@@ -233,7 +251,10 @@ def main() -> int:
     options = parse_options(None)
     options.workspace.mkdir(parents=True, exist_ok=True)
     options.records.mkdir(parents=True, exist_ok=True)
-    arms = [arm for _ in range(options.runs) for arm in options.arms.split(",")]
+    runs = 0 if options.regrade else options.runs
+    arms = [arm for _ in range(runs) for arm in options.arms.split(",")]
+    if options.regrade:
+        regrade(options)
     stop = threading.Event()
     print(f"launching {len(arms)} nested runs", flush=True)
     with ThreadPoolExecutor(max_workers=options.jobs) as pool:
@@ -242,7 +263,7 @@ def main() -> int:
         json.loads(path.read_text(encoding=UTF8))
         for path in sorted(options.records.glob("*/grade.json"))
     ]
-    print(summarize(recorded))
+    print(trigger_summary.summarize(recorded))
     if stop.is_set():
         print("stopped early: authentication or quota failure", file=sys.stderr)
         return 1

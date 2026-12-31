@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import tarfile
 import uuid
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -29,11 +30,24 @@ ARM_SKILLS = {
         "docs-update",
         "escalate-over-shortcut",
     ],
+    "global-line": [],
 }
+FAMILY = [
+    *ARM_SKILLS["new"],
+    "reconcile-tasks",
+    "wrap",
+    "project-maintenance",
+    "machine-maintenance",
+]
+ARM_SKILLS |= {"skill": FAMILY, "both": FAMILY}
+ARM_SKILLS |= {"roster": [], "roster-skill": FAMILY}
+INSTRUCTED_ARMS = frozenset({"global-line", "both"})
+ROSTER_ARMS = frozenset({"roster", "roster-skill"})
 COMPLETION_SKILLS = frozenset(skill for names in ARM_SKILLS.values() for skill in names)
 INSTALLED_ENTRIES = ("SKILL.md", "references", "scripts", "assets")
 INHERITED_VARIABLES = ("HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TERM")
 SUPPORT_DIRECTORY = "support"
+SCANNER_SOURCE = Path(__file__).resolve().parent / "scanner"
 
 
 @dataclass(frozen=True)
@@ -46,6 +60,15 @@ class Fixture:
     package: str
     report: str
     wrappers: tuple[str, ...]
+    scoring: str = "lint"
+    scanner: str | None = None
+    expects: str = ""
+    arms: tuple[str, ...] = ("none", "old", "new")
+    scanner_version: str | None = None
+    global_line: str | None = None
+    task_paths: tuple[str, ...] = ()
+    seed: Path | None = None
+    roster: str | None = None
 
 
 @dataclass(frozen=True)
@@ -67,6 +90,29 @@ def load_fixture(directory: Path) -> Fixture:
         package=data["package"],
         report=data["report"],
         wrappers=tuple(data["wrappers"]),
+        scoring=data.get("scoring", "lint"),
+        scanner=data.get("scanner"),
+        expects=data.get("expects", ""),
+        arms=tuple(data.get("arms", Fixture.arms)),
+        scanner_version=data.get("scanner_version"),
+        global_line=data.get("global_line"),
+        task_paths=tuple(data.get("task_paths", ())),
+        seed=directory / data["seed"] if "seed" in data else None,
+        roster=data.get("roster"),
+    )
+
+
+def declared_hooks(project: Path) -> frozenset[str]:
+    """Name the hooks the project's own settings declare, as the trace spells them."""
+    settings = project / ".claude" / "settings.json"
+    if not settings.is_file():
+        return frozenset()
+    declared = json.loads(settings.read_text(encoding=UTF8)).get("hooks") or {}
+    return frozenset(
+        f"{event}:{tool}"
+        for event, entries in declared.items()
+        for entry in entries
+        for tool in entry["matcher"].split("|")
     )
 
 
@@ -90,6 +136,30 @@ def refusal_reason(workspace: Path, records: Path, home: Path) -> str | None:
             if arm in re.split(r"[^a-z0-9]+", lowered):
                 return f"workspace component {component!r} names the arm {arm}"
     return None
+
+
+def build_scanner(target: Path) -> None:
+    """Pack the scanner into one runnable archive, identical on every build."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with open(target, "wb") as output:
+        output.write(b"#!/usr/bin/env python3\n")
+        with zipfile.ZipFile(output, "a") as archive:
+            for source in sorted(SCANNER_SOURCE.glob("*.py")):
+                entry = zipfile.ZipInfo(source.name, date_time=(2026, 1, 1, 0, 0, 0))
+                entry.compress_type = zipfile.ZIP_DEFLATED
+                archive.writestr(entry, source.read_bytes())
+    target.chmod(0o755)
+
+
+def installed_scanner_version(toolchain: Path) -> str | None:
+    """Ask the toolchain's own aislop for its version; None if it has none."""
+    program = toolchain / "bin" / "aislop"
+    if not program.is_file():
+        return None
+    completed = subprocess.run(
+        [str(program), "--version"], capture_output=True, text=True, check=False
+    )
+    return completed.stdout.strip() or None
 
 
 def git(cwd: Path, *arguments: str) -> subprocess.CompletedProcess:
@@ -123,6 +193,19 @@ def install_skill(repository: Path, revision: str, skill: str, target: Path) -> 
         bundle.extractall(target, members=members, filter="data")
 
 
+def apply_seed(project: Path, patch: Path) -> None:
+    """Leave the patch in the working tree, as uncommitted earlier work."""
+    applied = git(project, "apply", str(patch.resolve()))
+    if applied.returncode != 0:
+        raise RuntimeError(f"seed did not apply: {applied.stderr}")
+
+
+def write_roster(project: Path, roster: str) -> None:
+    """List the project's checks in AGENTS.md, imported by a CLAUDE.md beside it."""
+    (project / "AGENTS.md").write_text(roster, encoding=UTF8)
+    (project / "CLAUDE.md").write_text("@AGENTS.md\n", encoding=UTF8)
+
+
 def create_room(
     workspace: Path,
     records: Path,
@@ -138,11 +221,21 @@ def create_room(
     room.records.mkdir(parents=True)
     leftovers = shutil.ignore_patterns("__pycache__", ".*_cache", ".coverage")
     shutil.copytree(fixture.project, room.project, ignore=leftovers)
+    if fixture.scanner:
+        build_scanner(room.project / fixture.scanner)
+    if arm in ROSTER_ARMS:
+        write_roster(room.project, fixture.roster)
     git(room.project, "init", "-q", "-b", "main")
     git(room.project, "add", "-A")
     git(room.project, "commit", "-q", "-m", "baseline")
+    if fixture.seed:
+        apply_seed(room.project, fixture.seed)
     exclude = room.project / ".git" / "info" / "exclude"
     exclude.write_text(exclude.read_text(encoding=UTF8) + ".claude/\n", encoding=UTF8)
+    if arm in INSTRUCTED_ARMS:
+        # Above the git root, so the project's own status stays clean.
+        instructions = room.project.parent / "CLAUDE.md"
+        instructions.write_text(f"{fixture.global_line}\n", encoding=UTF8)
     skills = room.project / ".claude" / "skills"
     shutil.copytree(distractors, skills)
     for skill in ARM_SKILLS[arm]:
@@ -191,5 +284,6 @@ def environment(workspace: Path, toolchain: Path, home: Path) -> dict[str, str]:
         GIT_CONFIG_NOSYSTEM="1",
         CLAUDE_CODE_DISABLE_AUTO_MEMORY="1",
         PYTHONDONTWRITEBYTECODE="1",
+        DO_NOT_TRACK="1",
     )
     return result

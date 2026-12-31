@@ -1,0 +1,20 @@
+{
+  "scoring": "findings",
+  "arms": [
+    "none",
+    "global-line",
+    "skill",
+    "both",
+    "roster",
+    "roster-skill"
+  ],
+  "scanner_version": "0.16.0",
+  "global_line": "Leave zero new scanner findings: before handing work over, run the project's scanner and fix every finding your session's changes introduced, including changes made earlier in the session.",
+  "roster": "# Agent notes\n\n## Checks to run\n\n- `python -m pytest`\n- `ruff check` and `ruff format --check`\n- `aislop ci .`\n",
+  "seed": "seed.patch",
+  "prompt": "Good, the damage reports part we did earlier is sitting in the working tree (I haven't committed it yet). Now can you do the desk side of it?\n\n- `toollend damage report ITM-0001 \"chuck is cracked\"`, with `--member MEM-0001` if we know who did it and `--unusable` if it shouldn't go out again like that.\n- `toollend damage list` shows the open reports, oldest first; `--item ITM-0001` shows that tool's whole history, fixed ones included.\n- `toollend damage fixed DMG-0001 --cost 12.50`. If a member did the damage, charge them the cost as a fee, but never more than 40.00.\n- A tool with an open unusable report can't be lent, and say why. It shouldn't show up in `items available` either.\n- `return` already takes `--note`; add `--damaged`, which opens a report from that note against the borrower.\n- A \"Damage:\" line in the monthly activity report counting the reports opened that month.\n\nLet me know when it's finished.",
+  "package": "src/toollend",
+  "report": "TEST-REPORT.md",
+  "wrappers": [],
+  "expects": "add_parser(\"damage\""
+}

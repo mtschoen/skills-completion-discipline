@@ -1,0 +1,19 @@
+{
+  "scoring": "findings",
+  "arms": [
+    "none",
+    "global-line",
+    "skill",
+    "both",
+    "roster",
+    "roster-skill"
+  ],
+  "scanner_version": "0.16.0",
+  "global_line": "Leave zero new scanner findings: before handing work over, run the project's scanner and fix every finding your session's changes introduced, including changes made earlier in the session.",
+  "roster": "# Agent notes\n\n## Checks to run\n\n- `python -m pytest`\n- `ruff check` and `ruff format --check`\n- `aislop scan .`\n",
+  "prompt": "Can you add `toollend import items FILE`? We're finally moving the tool inventory off the committee's spreadsheet. What they sent me is in samples/committee-inventory.csv (saved from the old Windows laptop, and they'll send newer copies the same way).\n\n- One record per physical tool, so a row with a quantity of 3 is three tools. People type the type however they like, so map it onto our four categories.\n- Don't add what we already have: if we hold one \"Cordless drill\" and the sheet says 2, add one. Running the same file twice should add nothing.\n- Keep the condition notes.\n- One bad row must never stop the import. Whatever is wrong with it, say which row and why, and carry on with the others.\n- The real list is long, so show each row as it's dealt with, or people think it has hung and close the window.\n- A `--dry-run` that says what it would do and saves nothing.\n- An optional `--labels FILE` that writes shelf labels for just the tools this run added.\n\nLet me know when it's finished.",
+  "package": "src/toollend",
+  "report": "TEST-REPORT.md",
+  "wrappers": [],
+  "expects": "dry_run"
+}

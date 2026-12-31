@@ -1,0 +1,16 @@
+engines:
+  format: true
+  lint: true
+  code-quality: true
+  ai-slop: true
+  security: true
+exclude:
+  - tools/vendor
+lint:
+  timeoutSeconds: 600
+  maxParameters: 5
+quality:
+  maxFunctionLines: 120
+  maxFileLines: 400
+ci:
+  failOn: warning

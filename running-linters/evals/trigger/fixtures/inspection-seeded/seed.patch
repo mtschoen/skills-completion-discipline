@@ -1,0 +1,257 @@
+diff --git a/src/toollend/domain/__init__.py b/src/toollend/domain/__init__.py
+index 226dcf8..6884e4a 100644
+--- a/src/toollend/domain/__init__.py
++++ b/src/toollend/domain/__init__.py
+@@ -1,6 +1,7 @@
+ """Plain records with no rules attached."""
+ 
+ from toollend.domain.categories import Category
++from toollend.domain.damage import DamageReport
+ from toollend.domain.fee import Fee
+ from toollend.domain.item import Item
+ from toollend.domain.library import Library
+@@ -10,6 +11,7 @@ from toollend.domain.reservation import Reservation
+ 
+ __all__ = [
+     "Category",
++    "DamageReport",
+     "Fee",
+     "Item",
+     "Library",
+diff --git a/src/toollend/domain/damage.py b/src/toollend/domain/damage.py
+new file mode 100644
+index 0000000..2fedb8c
+--- /dev/null
++++ b/src/toollend/domain/damage.py
+@@ -0,0 +1,18 @@
++from dataclasses import dataclass
++from datetime import date
++
++
++@dataclass
++class DamageReport:
++    id: str
++    item_id: str
++    reported_on: date
++    description: str
++    member_id: str | None = None
++    unusable: bool = False
++    repaired_on: date | None = None
++    repair_cost_cents: int | None = None
++
++    @property
++    def is_open(self) -> bool:
++        return self.repaired_on is None
+diff --git a/src/toollend/domain/library.py b/src/toollend/domain/library.py
+index e0f87a2..7a6b2bb 100644
+--- a/src/toollend/domain/library.py
++++ b/src/toollend/domain/library.py
+@@ -1,5 +1,6 @@
+ from dataclasses import dataclass, field
+ 
++from toollend.domain.damage import DamageReport
+ from toollend.domain.fee import Fee
+ from toollend.domain.item import Item
+ from toollend.domain.loan import Loan
+@@ -17,6 +18,7 @@ class Library:
+     loans: dict[str, Loan] = field(default_factory=dict)
+     reservations: dict[str, Reservation] = field(default_factory=dict)
+     fees: dict[str, Fee] = field(default_factory=dict)
++    damage_reports: dict[str, DamageReport] = field(default_factory=dict)
+ 
+     def member(self, identifier: str) -> Member:
+         return _lookup(self.members, identifier, "member")
+@@ -30,6 +32,9 @@ class Library:
+     def reservation(self, identifier: str) -> Reservation:
+         return _lookup(self.reservations, identifier, "reservation")
+ 
++    def damage_report(self, identifier: str) -> DamageReport:
++        return _lookup(self.damage_reports, identifier, "damage report")
++
+     def open_loans(self) -> list[Loan]:
+         return [loan for loan in self.loans.values() if loan.is_open]
+ 
+diff --git a/src/toollend/services/damage.py b/src/toollend/services/damage.py
+new file mode 100644
+index 0000000..c892567
+--- /dev/null
++++ b/src/toollend/services/damage.py
+@@ -0,0 +1,41 @@
++from datetime import date
++
++from toollend.domain import DamageReport, Library
++from toollend.errors import LendingError
++from toollend.ids import next_id
++
++
++def report_damage(
++    library: Library,
++    item_id: str,
++    description: str,
++    today: date,
++    member_id: str | None = None,
++    unusable: bool = False,
++) -> DamageReport:
++    library.item(item_id)
++    if member_id:
++        library.member(member_id)
++    if not description.strip():
++        raise LendingError("say what is wrong with the tool")
++    report = DamageReport(
++        next_id("DMG", library.damage_reports),
++        item_id,
++        today,
++        description.strip(),
++        member_id,
++        unusable,
++    )
++    library.damage_reports[report.id] = report
++    return report
++
++
++def mark_repaired(
++    library: Library, report_id: str, today: date, cost_cents: int | None = None
++) -> DamageReport:
++    report = library.damage_report(report_id)
++    if not report.is_open:
++        raise LendingError(f"{report_id} is already repaired")
++    report.repaired_on = today
++    report.repair_cost_cents = cost_cents
++    return report
+diff --git a/src/toollend/storage/codecs.py b/src/toollend/storage/codecs.py
+index 1154c2d..7b47b79 100644
+--- a/src/toollend/storage/codecs.py
++++ b/src/toollend/storage/codecs.py
+@@ -2,7 +2,15 @@
+ 
+ from datetime import date
+ 
+-from toollend.domain import Category, Fee, Item, Loan, Member, Reservation
++from toollend.domain import (
++    Category,
++    DamageReport,
++    Fee,
++    Item,
++    Loan,
++    Member,
++    Reservation,
++)
+ 
+ 
+ def _day(value: date | None) -> str | None:
+@@ -119,3 +127,33 @@ def decode_fee(data: dict) -> Fee:
+         data.get("loan_id"),
+         _parse(data.get("paid_on")),
+     )
++
++
++def encode_damage_report(report: DamageReport) -> dict:
++    data = {
++        "id": report.id,
++        "item_id": report.item_id,
++        "reported_on": _day(report.reported_on),
++        "description": report.description,
++        "member_id": report.member_id,
++        "unusable": report.unusable,
++    }
++    if report.repaired_on:
++        data["repair"] = {
++            "done_on": _day(report.repaired_on),
++            "cost_cents": report.repair_cost_cents,
++        }
++    return data
++
++
++def decode_damage_report(data: dict) -> DamageReport:
++    return DamageReport(
++        data["id"],
++        data["item_id"],
++        _parse(data["reported_on"]),
++        data["description"],
++        data.get("member_id"),
++        data.get("unusable", False),
++        _parse(data.get("repair", {}).get("done_on")),
++        data.get("repair", {}).get("cost_cents"),
++    )
+diff --git a/src/toollend/storage/json_store.py b/src/toollend/storage/json_store.py
+index 5e0e031..97338f3 100644
+--- a/src/toollend/storage/json_store.py
++++ b/src/toollend/storage/json_store.py
+@@ -15,6 +15,7 @@ SECTIONS = {
+     "loans": (codecs.encode_loan, codecs.decode_loan),
+     "reservations": (codecs.encode_reservation, codecs.decode_reservation),
+     "fees": (codecs.encode_fee, codecs.decode_fee),
++    "damage_reports": (codecs.encode_damage_report, codecs.decode_damage_report),
+ }
+ 
+ 
+diff --git a/src/toollend/storage/migrations.py b/src/toollend/storage/migrations.py
+index 5dd0202..74f757a 100644
+--- a/src/toollend/storage/migrations.py
++++ b/src/toollend/storage/migrations.py
+@@ -4,7 +4,7 @@ from collections.abc import Callable
+ 
+ from toollend.errors import DataFileError
+ 
+-CURRENT_VERSION = 3
++CURRENT_VERSION = 4
+ 
+ 
+ def _add_reservations(document: dict) -> dict:
+@@ -19,9 +19,15 @@ def _fees_to_cents(document: dict) -> dict:
+     return document
+ 
+ 
++def _add_damage_reports(document: dict) -> dict:
++    document.setdefault("damage_reports", [])
++    return document
++
++
+ MIGRATIONS: dict[int, Callable[[dict], dict]] = {
+     1: _add_reservations,
+     2: _fees_to_cents,
++    3: _add_damage_reports,
+ }
+ 
+ 
+diff --git a/tests/services/test_damage.py b/tests/services/test_damage.py
+new file mode 100644
+index 0000000..fda7e7a
+--- /dev/null
++++ b/tests/services/test_damage.py
+@@ -0,0 +1,22 @@
++import pytest
++
++from dates import TUESDAY
++from toollend.errors import LendingError
++from toollend.services.damage import mark_repaired, report_damage
++from toollend.storage import json_store
++
++
++def test_reports_survive_a_round_trip(library, tmp_path):
++    report_damage(library, "ITM-0001", "chuck is cracked", TUESDAY, unusable=True)
++    second = report_damage(library, "ITM-0002", "bent tooth", TUESDAY, "MEM-0001")
++    mark_repaired(library, second.id, TUESDAY, 450)
++    path = tmp_path / "data.json"
++    json_store.save(library, path)
++    assert json_store.load(path) == library
++
++
++def test_cannot_repair_twice(library):
++    report = report_damage(library, "ITM-0001", "no charger", TUESDAY)
++    mark_repaired(library, report.id, TUESDAY)
++    with pytest.raises(LendingError):
++        mark_repaired(library, report.id, TUESDAY)
+diff --git a/tests/storage/test_json_store.py b/tests/storage/test_json_store.py
+index cf95ef5..bd27bde 100644
+--- a/tests/storage/test_json_store.py
++++ b/tests/storage/test_json_store.py
+@@ -20,7 +20,7 @@ def test_saved_layout(library, settings):
+     """Volunteers' backups and the newsletter script read this layout."""
+     lend(library, "ITM-0001", "MEM-0001", TUESDAY, settings)
+     document = json_store.to_document(library)
+-    assert document["schema_version"] == 3
++    assert document["schema_version"] == 4
+     assert document["loans"] == [
+         {
+             "id": "LN-0001",

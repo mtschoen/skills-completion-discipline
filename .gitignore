@@ -23,3 +23,6 @@ Thumbs.db
 
 # Maintenance action history is tracked; no tool regenerates it.
 !.maintenance.json
+
+# The quiet-hook fixture declares its hook in a project settings file.
+!running-linters/evals/trigger/fixtures/scanner-quiet-hook/project/.claude/
