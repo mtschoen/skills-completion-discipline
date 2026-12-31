@@ -1,13 +1,13 @@
 ---
 name: running-linters
-description: "Use when linters, analyzers, type checkers, format checks or static analysis arise; after source edits and before completion claims, commits, pushes or pull requests in a project that configures any of them; when a finding looks like a false positive or a suppression is tempting; or when a lint run looks clean but was slow, skipped, sandboxed or hook-only."
+description: "Use when linters, analyzers, type checkers, format checks or static analysis arise; after source edits and before completion claims, commits, pushes or pull requests in a project that configures any of them or whose instructions name one; when a finding looks like a false positive or a suppression is tempting; or when a lint run looks clean but was slow, skipped, sandboxed or hook-only."
 ---
 
 # Running Linters
 
 ## Applicability
 
-Use when the user mentions lint, linters, static analysis, analyzers, type checking, format checks, code style, a lint baseline or `'is it lint clean'`; BEFORE declaring work done, committing, pushing or opening a pull request in a project that configures any static check (`ruff`, `eslint`, `mypy`, `pyright`, `clang-tidy`, `jb inspectcode`, Roslyn analyzers, `golangci-lint`, `shellcheck`, `markdownlint`, a quality scanner, etc.); when a finding looks like a false positive; or when establishing lint tracking. Applies to every change that touches a linted file, prose included when the project lints prose.
+Use when the user mentions lint, linters, static analysis, analyzers, type checking, format checks, code style, a lint baseline or `'is it lint clean'`; BEFORE declaring work done, committing, pushing or opening a pull request in a project that configures any static check (`ruff`, `eslint`, `mypy`, `pyright`, `clang-tidy`, `jb inspectcode`, Roslyn analyzers, `golangci-lint`, `shellcheck`, `markdownlint`, a quality scanner, etc.) or whose instruction files name one to run; when a finding looks like a false positive; or when establishing lint tracking. Applies to every change that touches a linted file, prose included when the project lints prose.
 
 "Linter" below means every static check: linters, analyzers, type checkers and format checks.
 
@@ -29,7 +29,9 @@ Use when the user mentions lint, linters, static analysis, analyzers, type check
 BEFORE claiming completion, committing, pushing or opening a pull request:
 
 1. FIND the static checks. Check in order:
-   a. AGENTS.md - documented lint commands and wrappers
+   a. AGENTS.md and other instruction files - documented lint commands
+      and wrappers, including a check they name that the project does
+      not configure
    b. CI config - .github/workflows, .gitea/workflows, .gitlab-ci.yml,
       .pre-commit-config.yaml, Makefile. CI is the ground truth for
       what the change will be judged by.
