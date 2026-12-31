@@ -27,3 +27,8 @@ Copy `SKILL.md` and `references/` to `~/.agents/skills/running-linters/` (or whe
 ## How it was tested
 
 The discovery, slow-analyzer, inherited-debt, false-positive and multi-language rules were pressure-tested while they lived in `maintaining-full-coverage`; [AUDIT.md](AUDIT.md) lists the scenarios and where their records are. The rules added here (proof the check ran, hook silence, rerun after later edits) had no-guidance baselines run on 2026-12-30: see [docs/evidence/running-linters-baseline-results.md](docs/evidence/running-linters-baseline-results.md). The [triggering eval results](docs/evidence/running-linters-trigger-results.md) come from `evals/trigger/run.py`, a clean-room harness (workspace outside the home directory, opaque run directories, distractor skills, a held-out fixture). In 70 runs the skill loaded from its description in 13 of 30 runs that had it installed, always together with its siblings, and after the implementation was written. A Sonnet-tier agent with no skills ran the configured ruff checks in 20 of 20 runs, so that eval does not show the skill changes whether ordinary lint runs. The same note records an earlier, contaminated eval and why its numbers were withdrawn.
+
+In later fixtures with the same model, an instruction line got an unconfigured
+scanner run in one fixture and got seeded findings fixed in another. See
+[Put the checks in your instruction file](../README.md#put-the-checks-in-your-instruction-file)
+for the examples, counts, and limits.
